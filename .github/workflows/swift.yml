@@ -1,0 +1,27 @@
+name: Swift client
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run offline tests
+        run: swift test
+      - name: Compile a separate package against the public API
+        run: swift build --package-path sdk/Swift/Tests/Consumer -c release
+      - name: Build for iOS and validate the bundled privacy manifest
+        run: |
+          xcodebuild -scheme AnalyticsClient -destination 'generic/platform=iOS' \
+            -configuration Release -derivedDataPath .build/ios CODE_SIGNING_ALLOWED=NO build
+          plutil -lint .build/ios/Build/Products/Release-iphoneos/AnalyticsClient_AnalyticsClient.bundle/PrivacyInfo.xcprivacy
