@@ -1,6 +1,7 @@
 {
   "name": "cloudflare-analytics-worker",
   "version": "0.0.0",
+  "packageManager": "bun@1.5.0",
   "type": "module",
   "license": "MIT",
   "private": true,
@@ -9,12 +10,12 @@
   },
   "scripts": {
     "build": "tsc --noEmit",
-    "test": "npm run check:generated && npm run bundle && tsx --test test/*.test.ts",
+    "test": "node --run check:generated && node --run bundle && tsx --test test/*.test.ts",
     "demo": "tsx --test test/api.test.ts",
     "generate": "tsx scripts/sdk/generate.ts",
     "bundle": "wrangler deploy --dry-run --outdir .local/dist",
     "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
-    "check:generated": "npm run generate -- --check --swift examples/swift-generated/Sources/Events.swift --typescript examples/events.ts examples/plan.json"
+    "check:generated": "tsx scripts/sdk/generate.ts --check --swift examples/swift-generated/Sources/Events.swift --typescript examples/events.ts examples/plan.json"
   },
   "cloudflare": {
     "bindings": {
