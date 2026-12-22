@@ -1,0 +1,50 @@
+# Record one-time events on iOS
+
+Add the repository root as a Swift package in Xcode and link **AnalyticsClient** to your iOS 17+ app. Use Swift 6 and enable App Attest for production. Give your app a three-part numeric marketing version such as `1.2.3`.
+
+## Connect your event plan
+
+Add your generated Swift file to the **app target**. It must import `AnalyticsClient` and implement [AnalyticsEvent](Sources/AnalyticsClient/AnalyticsEvent.swift). Match the app ID, version, digest, ordered event keys and participation key to your service. The [consumer package](Tests/Consumer/Sources/Consumer.swift) shows the required shape with a synthetic digest.
+
+Create one long-lived client per app ID. Replace the example origin with your HTTPS origin and `LibraryEvent` with your generated type.
+
+```swift
+import AnalyticsClient
+import Foundation
+
+func makeClient() throws -> AnalyticsClient<LibraryEvent> {
+    guard let origin = URL(string: "https://analytics.example.org") else {
+        throw ClientError.invalidBaseURL
+    }
+    return try AnalyticsClient<LibraryEvent>(baseURL: origin)
+}
+```
+
+The client appends `/v1/apps/{appID}/native/events/v2/` and calls `challenge`, `enroll` and `submit`. Redirects are blocked. Existing installations keep their original plan and endpoint. Keep those routes available across upgrades. Changing the origin for an existing installation throws `changedEndpoint`.
+
+## Handle consent and app lifecycle
+
+Call these methods from your app's corresponding async handlers. Serialize changes to the user's choice and handle persistence errors before showing success.
+
+| When | Call |
+| --- | --- |
+| App enters the foreground | `try await client.resume()` |
+| User explicitly opts in | `try await client.enable()` |
+| A book is saved | `try await client.record(.savedBook)` |
+| App enters the background | `await client.suspend()` |
+| User opts out | `try await client.disable()` |
+
+Collection starts off. Use `resume()` on launch. Never call `enable()` from a saved app toggle. Each new opt-in requires an explicit user action and a supported physical iOS device running a release build with a verified production App Store transaction. Debug builds, simulators and TestFlight cannot opt in, record or deliver events.
+
+- **First opt-in and reactivation** — Await `enable()` before recording. If verification fails, it throws `ClientError.distributionUnverified` without saving a new choice or queuing participation. Show the failure. A thrown StoreKit error allows a fresh user-initiated retry. The client remembers an unsupported device or a failed production check until withdrawal or client recreation. Successful opt-in queues participation automatically unless already spent or closed. Other events wait for its HTTP 204 acknowledgement.
+- **Returning users** — `resume()` restores consent and verifies distribution again on each launch. A thrown StoreKit error triggers foreground retries. Existing reports stay queued. While verification is pending or unavailable for a restored user, `record()` throws `ClientError.distributionUnverified`. Discard that occurrence. While off, recording does nothing.
+- **Suspension** — Delivery pauses. Suspending or terminating during App Attest key generation or attestation can permanently close enrollment for the installation. The client never generates a replacement key.
+- **Withdrawal** — `disable()` works offline and on unsupported builds. It cancels work and clears pending reports. It cannot recall requests already sent. If cleanup fails, retry before resuming, including on the next launch.
+
+## Review privacy before shipping
+
+The [privacy manifest](Sources/AnalyticsClient/PrivacyInfo.xcprivacy) declares product interaction for analytics, with no tracking or identity linkage. Check [Apple's privacy guidance](https://developer.apple.com/documentation/bundleresources/describing-data-use-in-privacy-manifests) against your events, infrastructure and retention practices. Update your disclosures for additional data categories or uses.
+
+- Enrollment sends the original UTC participation week, app version, plan metadata and all random event IDs together with App Attest evidence across two requests. Each submission uses a single grant. Retaining enrollment payloads, grants or network logs can allow correlation. Review logging at every layer.
+- Local files use complete file protection and are excluded from backups. Withdrawal preserves the exact original consent date, UTC week, app version, plan, endpoint and deduplication state. Only after participation receives HTTP 204 does withdrawal retain unused grants for a later opt-in. Removing the app deletes its local files.
+- Submission retries last up to 14 days from the first attempt. Grants expire one calendar year after the end of the original participation week. Expiry stops delivery. Local cleanup runs when the client processes state.
