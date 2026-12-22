@@ -1,11 +1,11 @@
 import { Buffer } from "node:buffer";
 import { Hono } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
-import type { Database } from "./db";
-import { bodyLimit, readJson } from "./request-event";
-import { challenge, enroll, submit } from "./plan-api";
-import type { Authenticator, Registry } from "./plan-registry";
-import { planReport } from "./plan-report";
+import type { Database } from "./db.js";
+import { bodyLimit, readJson } from "./request-event.js";
+import { challenge, enroll, submit } from "./plan-api.js";
+import type { Authenticator, Registry } from "./plan-registry.js";
+import { planReport } from "./plan-report.js";
 
 export function planRoutes(
   api: Hono,

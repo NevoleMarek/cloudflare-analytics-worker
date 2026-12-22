@@ -1,4 +1,4 @@
-import type { Plan } from "../../src/plan";
+import type { Plan } from "../../src/plan.js";
 
 type Slot = Plan["slots"][number];
 

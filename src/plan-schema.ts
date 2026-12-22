@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { maxSlots, planVersion, slot } from "./plan";
-import { cohort } from "./schema";
+import { maxSlots, planVersion, slot } from "./plan.js";
+import { cohort } from "./schema.js";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
 const eventId = z.uuidv4().toLowerCase();

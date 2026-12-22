@@ -2,11 +2,11 @@ import type { Context } from "hono";
 import { SignJWT } from "jose";
 import type { z } from "zod";
 
-import type { Database } from "./db";
+import type { Database } from "./db.js";
 
-import { collectEvent } from "./event-repository";
-import { hash } from "./enrollment";
-import { verify } from "./events";
+import { collectEvent } from "./event-repository.js";
+import { hash } from "./enrollment.js";
+import { verify } from "./events.js";
 import {
   challengeClaims,
   commitments,
@@ -14,9 +14,9 @@ import {
   enrollment,
   grantClaims,
   submission,
-} from "./plan-schema";
-import type { Authenticator, Registry } from "./plan-registry";
-import { eligible, grantExpiry } from "./schema";
+} from "./plan-schema.js";
+import type { Authenticator, Registry } from "./plan-registry.js";
+import { eligible, grantExpiry } from "./schema.js";
 
 interface Session {
   db: Database;

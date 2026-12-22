@@ -1,12 +1,12 @@
 import { and, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { z } from "zod";
-import type { Database } from "./db";
-import { scope } from "./event-repository";
-import { planVersion } from "./plan";
-import type { Registry } from "./plan-registry";
-import { filters } from "./schema";
-import { planTotals } from "./table";
+import type { Database } from "./db.js";
+import { scope } from "./event-repository.js";
+import { planVersion } from "./plan.js";
+import type { Registry } from "./plan-registry.js";
+import { filters } from "./schema.js";
+import { planTotals } from "./table.js";
 
 const query = filters.extend({
   planVersion: z

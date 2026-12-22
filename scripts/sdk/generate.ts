@@ -17,7 +17,7 @@ const {
 });
 if (!positionals.length || (!swift && !typescript)) {
   throw Error(
-    "Usage: npm run generate -- [--check] [--swift Events.swift] [--typescript events.ts] plan.json ...",
+    "Usage: bun run generate [--check] [--swift Events.swift] [--typescript events.ts] plan.json ...",
   );
 }
 // Reserve missing destinations exclusively, so the filesystem resolves aliases
