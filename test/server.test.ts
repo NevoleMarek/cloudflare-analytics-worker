@@ -4,8 +4,8 @@ import test from "node:test";
 import type { D1Database } from "@cloudflare/workers-types";
 import { Hono } from "hono";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { render } from "../scripts/sdk/render";
-import { createDb, parsePlan, planRoutes, registerPlans } from "../src/server";
+import { render } from "cloudflare-analytics-worker/render";
+import { createDb, parsePlan, planRoutes, registerPlans } from "cloudflare-analytics-worker/server";
 
 test("A separate Worker can challenge the plan generated for its own client", async () => {
   const source = {

@@ -13,7 +13,7 @@ npm ci --ignore-scripts
 npm run demo
 ```
 
-The demo creates a temporary D1 database, enrolls two synthetic batches and submits three events. Look for `opened: 2`, `saved_note: 1` and a ratio of `0.5`. Retrying the first event leaves its count unchanged. Only the test harness accepts synthetic proof. This exercise cannot confirm successful Apple verification on a device.
+The demo creates a temporary D1 database and counts three events from two synthetic batches. A third enrollment deliberately reuses event IDs with a different app version. Its conflicting submission is rejected. Look for `opened: 2`, `saved_note: 1` and a ratio of `0.5`. Retrying the first event leaves its count unchanged. Only the test harness accepts synthetic proof. This exercise cannot confirm successful Apple verification on a device.
 
 ## Deploy your own Worker
 
@@ -54,11 +54,11 @@ For changes, add a new JSON file with a higher `planVersion`. Register both vers
 
 ## Embed the server in another Worker
 
-Pin a source checkout, install its dependencies and use these relative imports from a file at the checkout root. The [server entry point](src/server.ts) leaves plan registration and Worker configuration to you. The [generator](scripts/sdk/render.ts) returns strings without reading arguments or writing files.
+Pin a source checkout to a reviewed commit. Run `npm pack --ignore-scripts` at its root and install the resulting tarball in the consuming project. This private package exposes TypeScript source for a TypeScript-aware bundler or runner. Use Node.js 24 types and TypeScript’s `bundler` module resolution. The [server entry point](src/server.ts) leaves plan registration and Worker configuration to you. The [generator](scripts/sdk/render.ts) returns strings without reading arguments or writing files.
 
 ```ts
-import { appleVerifier, createDb, parsePlan, planRoutes, registerPlans } from "./src/server";
-import { render } from "./scripts/sdk/render";
+import { appleVerifier, createDb, parsePlan, planRoutes, registerPlans } from "cloudflare-analytics-worker/server";
+import { render } from "cloudflare-analytics-worker/render";
 import source from "./plans/v1.json";
 
 const plan = parsePlan(source);
