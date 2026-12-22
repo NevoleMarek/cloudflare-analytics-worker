@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cloudflare-analytics-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": { "APPLE_TEAM_ID": "", "APPLE_BUNDLE_ID": "" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "analytics",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "triggers": { "crons": ["10 0 * * *"] }
+}

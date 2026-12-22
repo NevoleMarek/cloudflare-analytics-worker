@@ -1,0 +1,10 @@
+{
+  "app": "demo",
+  "clientName": "Demo",
+  "planVersion": 1,
+  "participationKey": "opened",
+  "slots": [
+    { "key": "opened", "event": "opened", "properties": {} },
+    { "key": "saved_note", "event": "saved", "properties": { "kind": "note" } }
+  ]
+}

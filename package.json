@@ -1,0 +1,54 @@
+{
+  "name": "cloudflare-analytics-worker",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "npm run check:generated && npm run bundle && tsx --test test/*.test.ts",
+    "demo": "tsx --test test/api.test.ts",
+    "generate": "tsx scripts/sdk/generate.ts",
+    "bundle": "wrangler deploy --dry-run --outdir .local/dist",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "check:generated": "npm run generate -- --check --swift examples/swift-generated/Sources/Events.swift --typescript examples/events.ts examples/plan.json"
+  },
+  "cloudflare": {
+    "bindings": {
+      "SIGNING_KEY": {
+        "description": "Generate with `openssl rand -hex 32`. Used only for enrollment and event grants."
+      },
+      "REPORT_TOKEN": {
+        "description": "Generate separately with `openssl rand -hex 32`. Grants read access to all reports."
+      },
+      "APPLE_TEAM_ID": {
+        "description": "Enter your ten-character Apple team ID. This value appears in the repository."
+      },
+      "APPLE_BUNDLE_ID": {
+        "description": "Enter the iOS bundle identifier used for App Attest. This value appears in the repository."
+      },
+      "DB": {
+        "description": "Choose a new D1 database for the event counts and temporary receipts."
+      }
+    }
+  },
+  "dependencies": {
+    "cbor2": "^2.4.2",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.5",
+    "jose": "^6.3.1",
+    "node-app-attest": "^2.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^24.19.5",
+    "miniflare": "^5.20261217.1",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.176.2"
+  }
+}
