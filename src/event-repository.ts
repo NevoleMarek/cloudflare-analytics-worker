@@ -1,8 +1,8 @@
 import { and, eq, sql } from "drizzle-orm";
-import type { Database } from "./db.js";
-import { hash, matchesBatch } from "./enrollment.js";
-import { type Filters, dayMs } from "./schema.js";
-import { planTotals, receipts } from "./table.js";
+import type { Database } from "./db";
+import { hash, matchesBatch } from "./enrollment";
+import { type Filters, dayMs } from "./schema";
+import { planTotals, receipts } from "./table";
 export async function collectEvent(db: Database, grant: Spend) {
   const { app, environment, eventId, exp } = grant;
   const identity = {
@@ -71,5 +71,5 @@ export function scope(table: typeof planTotals, app: string, query: Filters) {
 }
 
 import type { z } from "zod";
-import type { grantClaims } from "./plan-schema.js";
+import type { grantClaims } from "./plan-schema";
 type Spend = z.output<typeof grantClaims>;

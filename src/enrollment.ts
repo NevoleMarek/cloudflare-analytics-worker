@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { receipts } from "./table.js";
+import { receipts } from "./table";
 
 export function hash(value: string) {
   return createHash("sha256").update(value).digest("hex");

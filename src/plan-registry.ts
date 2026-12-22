@@ -1,4 +1,4 @@
-import { type Plan, parsePlan } from "./plan.js";
+import { type Plan, parsePlan } from "./plan";
 
 interface Ratio {
   name: string;
@@ -57,5 +57,5 @@ function validateKeys(plans: Plan[]) {
     }
   }
 }
-import type { appleVerifier } from "./apple.js";
+import type { appleVerifier } from "./apple";
 export type Authenticator = ReturnType<typeof appleVerifier>;

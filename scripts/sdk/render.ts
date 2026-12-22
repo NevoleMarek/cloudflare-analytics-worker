@@ -1,5 +1,5 @@
-import { type Plan, parsePlan } from "../../src/plan.js";
-import { renderSwift } from "./swift.js";
+import { type Plan, parsePlan } from "../../src/plan";
+import { renderSwift } from "./swift";
 
 const banner = "// Generated from an event plan. Do not edit.";
 

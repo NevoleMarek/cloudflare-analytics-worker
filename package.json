@@ -1,22 +1,15 @@
 {
   "name": "cloudflare-analytics-worker",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "packageManager": "bun@1.5.0",
   "type": "module",
   "license": "MIT",
-  "description": "Cloudflare Worker helpers and typed event plan generation for opt-in analytics.",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/NevoleMarek/cloudflare-analytics-worker.git"
-  },
   "private": true,
   "engines": {
     "node": ">=24"
   },
   "scripts": {
     "build": "tsc --noEmit",
-    "check:release": "bun --no-install scripts/check-release.mjs",
-    "release": "bun --no-install scripts/pack.mjs",
     "test": "node --run check:generated && node --run bundle && tsx --test test/*.test.ts",
     "demo": "tsx --test test/api.test.ts",
     "generate": "tsx scripts/sdk/generate.ts",
@@ -44,21 +37,21 @@
     }
   },
   "dependencies": {
-    "@cloudflare/workers-types": "5.20261217.1",
-    "cbor2": "2.4.2",
-    "drizzle-orm": "0.45.4",
-    "hono": "5.0.5",
-    "jose": "6.3.1",
-    "node-app-attest": "2.2.0",
-    "zod": "4.6.7"
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "cbor2": "^2.4.2",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.5",
+    "jose": "^6.3.1",
+    "node-app-attest": "^2.2.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "24.19.5",
-    "miniflare": "5.20261217.1",
-    "prettier": "3.10.3",
-    "tsx": "4.23.16",
-    "typescript": "7.1.2",
-    "wrangler": "4.176.2"
+    "@types/node": "^24.19.5",
+    "miniflare": "^5.20261217.1",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.176.2"
   },
   "exports": {
     "./server": "./src/server.ts",
