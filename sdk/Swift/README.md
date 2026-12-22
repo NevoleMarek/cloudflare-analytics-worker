@@ -1,24 +1,36 @@
 # Record one-time events on iOS
 
-Add the repository root as a Swift package in Xcode and link **AnalyticsClient** to your iOS 17+ app. Use Swift 6 and enable App Attest for production. Give your app a three-part numeric marketing version such as `1.2.3`.
+## Try the demo plan offline
+
+From the repository root on macOS 14 or later with Xcode 16 or later, run the example.
+
+```bash
+swift run --package-path examples/swift-generated
+```
+
+The example prints `saved_note`. The [note handler](../../examples/swift-generated/Sources/main.swift) passes `.saved(.note)` to an in-memory recorder. This checks the mapping from the [demo plan](../../examples/plan.json) to [DemoEvent](../../examples/swift-generated/Sources/Events.swift). It skips App Attest and sends no requests.
 
 ## Connect your event plan
 
-Add your generated Swift file to the **app target**. It must import `AnalyticsClient` and implement [AnalyticsEvent](Sources/AnalyticsClient/AnalyticsEvent.swift). Match the app ID, version, digest, ordered event keys and participation key to your service. The [consumer package](Tests/Consumer/Sources/Consumer.swift) shows the required shape with a synthetic digest.
+Add the repository root as a Swift package in Xcode and link **AnalyticsClient** to your iOS 17+ app. Use Swift 6 and enable App Attest for production. Give your app a three-part numeric marketing version such as `1.2.3`.
 
-Create one long-lived client per app ID. Replace the example origin with your HTTPS origin and `LibraryEvent` with your generated type.
+Add your [generated Swift file](../../README.md#connect-your-app) to the **app target**. It must import `AnalyticsClient` and implement [AnalyticsEvent](Sources/AnalyticsClient/AnalyticsEvent.swift). Match the app ID, version, digest, ordered event keys and participation key to your service.
+
+Create one long-lived client per app ID. Replace the example origin with your HTTPS origin and `DemoEvent` with your generated type.
 
 ```swift
 import AnalyticsClient
 import Foundation
 
-func makeClient() throws -> AnalyticsClient<LibraryEvent> {
+func makeClient() throws -> AnalyticsClient<DemoEvent> {
     guard let origin = URL(string: "https://analytics.example.org") else {
         throw ClientError.invalidBaseURL
     }
-    return try AnalyticsClient<LibraryEvent>(baseURL: origin)
+    return try AnalyticsClient<DemoEvent>(baseURL: origin)
 }
 ```
+
+After opt-in, the same handler can pass the event to the client with `try await noteDidSave { try await client.record($0) }`.
 
 The client appends `/v1/apps/{appID}/native/events/v2/` and calls `challenge`, `enroll` and `submit`. Redirects are blocked. Existing installations keep their original plan and endpoint. Keep those routes available across upgrades. Changing the origin for an existing installation throws `changedEndpoint`.
 
@@ -30,8 +42,8 @@ Call these methods from your app's corresponding async handlers. Serialize chang
 | --- | --- |
 | App enters the foreground | `try await client.resume()` |
 | User explicitly opts in | `try await client.enable()` |
-| User explicitly opts in with an existing saved book | `try await client.enable(alreadyReached: [.savedBook])` |
-| A book is saved | `try await client.record(.savedBook)` |
+| User explicitly opts in with an existing saved note | `try await client.enable(alreadyReached: [.saved(.note)])` |
+| A note is saved | `try await client.record(.saved(.note))` |
 | App enters the background | `await client.suspend()` |
 | User opts out | `try await client.disable()` |
 
