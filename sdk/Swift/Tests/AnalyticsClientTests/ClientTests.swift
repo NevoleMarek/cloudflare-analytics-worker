@@ -29,6 +29,7 @@ private struct Memory {
     var rejectRead = false
     var rejectChoice = false
     var choice: Choice?
+    var firstSave: Installation?
     var installation: Installation?
     var operations = 0
     var rejectWrites = false
@@ -59,6 +60,7 @@ private final class Vault: Storage {
         try memory.withLock {
             if $0.rejectWrites { throw CocoaError(.fileWriteNoPermission) }
             $0.operations += 1
+            if $0.firstSave == nil { $0.firstSave = value }
             $0.installation = value
         }
     }
@@ -75,6 +77,10 @@ private let grants = Response(
         """.utf8))
 private let accepted = Response(status: 204)
 private let lost = Response(status: 0)
+
+private enum EnrollmentPause: CaseIterable {
+    case challengeResponse, keyGeneration, attestation, serverUnavailable
+}
 
 private actor Backend: Transport, Device {
     let endpoint = URL(filePath: "/synthetic")
@@ -116,11 +122,21 @@ private actor Backend: Transport, Device {
         }
         return gate
     }
-    func generateKey() -> String {
+    let reserved = AsyncStream<Void>.makeStream()
+    let releaseReservation = AsyncStream<Void>.makeStream()
+    var pauseAt: EnrollmentPause?
+    func pauseReservation(at stage: EnrollmentPause) { pauseAt = stage }
+    func waitForRelease() async {
+        reserved.continuation.finish()
+        for await _ in releaseReservation.stream {}
+    }
+    func generateKey() async -> String {
         keys += 1
+        if pauseAt == .keyGeneration { await waitForRelease() }
         return keyID
     }
-    func attest(key: String, challenge: String) throws -> Data {
+    func attest(key: String, challenge: String) async throws -> Data {
+        if pauseAt == .attestation || pauseAt == .serverUnavailable { await waitForRelease() }
         attestations.append(key + challenge)
         if let failure {
             self.failure = nil
@@ -129,8 +145,9 @@ private actor Backend: Transport, Device {
         return Data([1, 2, 3])
     }
 
-    func post(_ route: Route, body: Data) throws -> Response {
+    func post(_ route: Route, body: Data) async throws -> Response {
         requests.append((route, body))
+        if route == .challenge && pauseAt == .challengeResponse { await waitForRelease() }
         if route == .submit { submitted.continuation.finish() }
         guard !responses.isEmpty else {
             Issue.record("Unexpected \(route.rawValue) request")
@@ -263,8 +280,10 @@ func terminalFailureBlocksTheRestOfTheInstallation(status: Int) async throws {
     try await client.flush()
     fixture.advance(86400)
     try await client.flush()
+    #expect(await client.consent == nil)
     try await client.disable()
-    try await client.enable()
+    await #expect(throws: ClientError.collectionUnavailable) { try await client.enable() }
+    #expect(try fixture.vault.choice() == .off)
     try await client.record(.posted)
     try await client.flush()
     #expect(await api.keys == 1)
@@ -282,8 +301,10 @@ func terminalFailureBlocksTheRestOfTheInstallation(status: Int) async throws {
     let stored = try #require(fixture.vault.load())
     #expect(stored.enrollment == .closed)
     #expect(stored.pending.isEmpty)
+    #expect(await client.consent == nil)
     try await client.disable()
-    try await client.enable()
+    await #expect(throws: ClientError.collectionUnavailable) { try await client.enable() }
+    #expect(try fixture.vault.choice() == .off)
     try await client.flush()
     #expect(await api.keys == 1)
     #expect(await api.requests.map(\.0) == [.challenge, .enroll])
@@ -304,7 +325,7 @@ func terminalFailureBlocksTheRestOfTheInstallation(status: Int) async throws {
     #expect(fixture.vault.load()?.grants.isEmpty == true)
 }
 
-@Test func retryAfterDelaysOnlyThatGrantAndItsDeadlineStartsWithTheFirstAttempt() async throws {
+@Test func retryAfterDelaysOnlyThatGrantWithoutExtendingItsDeadline() async throws {
     let fixture = Fixture()
     let api = Backend([challenge, grants, accepted, Response(status: 429, retryAfter: "900"), accepted, lost])
     let client = fixture.client(api)
@@ -327,17 +348,23 @@ func terminalFailureBlocksTheRestOfTheInstallation(status: Int) async throws {
     #expect(fixture.vault.load()?.grants.isEmpty == true)
 }
 
-@Test func unusedGrantExpiresAtTheExclusiveWeekAnniversary() async throws {
+@Test(arguments: [true, false])
+func unusedGrantExpiresAtTheExclusiveWeekAnniversary(withdrawn: Bool) async throws {
     let fixture = Fixture()
     let api = Backend([challenge, grants, accepted])
     let client = fixture.client(api)
     try await client.enable()
     try await client.flush()
+    if withdrawn { try await client.disable() }
     fixture.advance(371 * 86400)
+    #expect(await client.consent == nil)
+    await #expect(throws: ClientError.collectionUnavailable) { try await client.enable() }
+    #expect(fixture.vault.load()?.enrollment == .closed)
+    #expect(fixture.vault.load()?.grants.isEmpty == true)
+    fixture.advance(-1)
     try await client.record(.posted)
     try await client.flush()
     #expect(await api.submissions == [#"{"grant":"A"}"#])
-    #expect(fixture.vault.load()?.grants.isEmpty == true)
 }
 
 @Test func failedWithdrawalCleanupFinishesBeforeAnyResumeOrNewChoice() async throws {
@@ -439,7 +466,7 @@ private actor Suspended: Transport {
     #expect(stored.enrollment == .closed)
 }
 
-@Test func withdrawalDropsQueuedReportButAllowsFreshQualification() async throws {
+@Test func withdrawalDeduplicatesUnsentReportsAndRetainsOnlyNeverQueuedGrants() async throws {
     let fixture = Fixture()
     let api = Backend([challenge, grants, accepted, accepted])
     let client = fixture.client(api)
@@ -448,27 +475,30 @@ private actor Suspended: Transport {
     await client.suspend()
     try await client.record(.posted)
     try await client.disable()
-    try await client.enable()
-    try await client.flush()
-    #expect(await api.submissions == [#"{"grant":"A"}"#])
+    #expect(fixture.vault.load()?.grants == ["shared": "C"])
+    fixture.advance(86400)
+    try await client.enable(alreadyReached: [.posted, .shared])
     try await client.record(.posted)
     try await client.flush()
-    #expect(await api.submissions == [#"{"grant":"A"}"#, #"{"grant":"B"}"#])
+    #expect(await api.submissions == [#"{"grant":"A"}"#, #"{"grant":"C"}"#])
 }
 
-@Test func failedEnableKeepsFirstExplicitConsentButRequiresNewOptIn() async throws {
+@Test func orphanedParticipationCannotGetANewWindowAfterFailedEnable() async throws {
     let fixture = Fixture()
     let client = fixture.client(Backend([lost]))
     fixture.vault.memory.withLock { $0.rejectChoice = true }
-    await #expect(throws: CocoaError.self) { try await client.enable() }
+    await #expect(throws: CocoaError.self) { try await client.enable(alreadyReached: [.posted]) }
     #expect(await client.consent == nil)
+    let stored = try #require(fixture.vault.load())
+    #expect(stored.pending.isEmpty)
+    #expect(stored.optedInAt == nil)
+    #expect(stored.enrollment == .closed)
     fixture.vault.memory.withLock { $0.rejectChoice = false }
     fixture.advance(86400)
     try await client.resume()
     #expect(await client.consent == nil)
-    try await client.enable()
-    let consent = try #require(await client.consent)
-    #expect(consent.current.timeIntervalSince(consent.original) == 86400)
+    await #expect(throws: ClientError.collectionUnavailable) { try await client.enable() }
+    #expect(await client.consent == nil)
 }
 
 @Test(arguments: [DCError.Code.invalidKey, .serverUnavailable])
@@ -594,7 +624,7 @@ func failedFirstCheckCannotTransferConsentOrEventsToProduction(transient: Bool) 
     try await client.record(.posted)
     try await client.flush()
     #expect(try fixture.vault.choice() == nil)
-    #expect(fixture.vault.memory.withLock { $0.operations } == 0)
+    #expect(fixture.vault.memory.withLock { $0.firstSave } == nil)
     #expect(await api.requests.isEmpty)
 
     fixture.advance(86400)
@@ -694,7 +724,7 @@ func withdrawalClearsPendingDespiteMissingOrUnreadableChoice(unreadable: Bool) a
 
 @Test func newOptInAfterMissingChoiceDoesNotReplayOrphanedReports() async throws {
     let fixture = Fixture()
-    let api = Backend([challenge, grants, accepted, lost, accepted])
+    let api = Backend([challenge, grants, accepted, lost])
     let client = fixture.client(api)
     try await client.enable()
     try await client.record(.posted)
@@ -710,23 +740,25 @@ func withdrawalClearsPendingDespiteMissingOrUnreadableChoice(unreadable: Bool) a
     #expect(await api.submissions == [#"{"grant":"A"}"#, #"{"grant":"B"}"#])
     try await restored.record(.shared)
     try await restored.flush()
-    #expect(await api.submissions.last == #"{"grant":"C"}"#)
+    #expect(await api.submissions == [#"{"grant":"A"}"#, #"{"grant":"B"}"#])
 }
 
-@Test func withdrawalAfterFailedEnableClearsParticipationEvenWhenChoiceIsOff() async throws {
+@Test(arguments: [true, false])
+func interruptedOptInCleansUpDurablyOnWithdrawalOrRetry(withdraw: Bool) async throws {
     let fixture = Fixture()
     let api = Backend([])
-    fixture.vault.memory.withLock {
-        $0.choice = .off
-        $0.rejectChoice = true
+    let first = fixture.client(Backend([lost]))
+    try await first.enable(alreadyReached: [.posted])
+    try await first.flush()
+    await first.suspend()
+    // Simulate process death between installation and choice writes.
+    fixture.vault.memory.withLock { $0.choice = .off }
+    let next = fixture.client(api)
+    if withdraw {
+        try await next.disable()
+    } else {
+        await #expect(throws: ClientError.collectionUnavailable) { try await next.enable() }
     }
-    await #expect(throws: CocoaError.self) { try await fixture.client(api).enable() }
-    let orphan = try #require(fixture.vault.load())
-    #expect(orphan.pending["joined"] != nil)
-    #expect(orphan.optedInAt != nil)
-
-    fixture.vault.memory.withLock { $0.rejectChoice = false }
-    try await fixture.client(api).disable()
     let stored = try #require(fixture.vault.load())
     #expect(stored.pending.isEmpty)
     #expect(stored.optedInAt == nil)
@@ -762,4 +794,286 @@ func withdrawalClearsPendingDespiteMissingOrUnreadableChoice(unreadable: Bool) a
     #expect(await api.keys == 1)
     #expect(await api.requests.filter { $0.0 == .enroll }.count == 1)
     #expect(await api.submissions == [#"{"grant":"A"}"#])
+}
+
+private let fortnight: TimeInterval = 14 * 86400
+
+@Test(arguments: [-1, 0, 1], [false, true])
+func coldStartHonorsEarlierOfDetectionWindowAndGrantExpiry(offset: Int, nearExpiry: Bool) async throws {
+    let fixture = Fixture()
+    let first = fixture.client(Backend([challenge, grants, accepted]))
+    try await first.enable()
+    try await first.flush()
+    await first.suspend()
+    fixture.advance((nearExpiry ? 370 : 90) * 86400)
+    try await first.record(.posted)
+    fixture.advance(100)
+    try await first.record(.posted)
+    fixture.advance((nearExpiry ? 86400 : fortnight) - 100 + Double(offset))
+    let api = Backend(offset < 0 ? [accepted] : [])
+    let next = fixture.client(api)
+    try await next.resume()
+    try await next.flush()
+    try await next.record(.posted)
+    try await next.flush()
+    #expect(await api.submissions == (offset < 0 ? [#"{"grant":"B"}"#] : []))
+    #expect(fixture.vault.load()?.grants["posted"] == nil)
+}
+
+private enum ExpiryObservation: CaseIterable {
+    case unsupportedResume, offlineResume, unsupportedRecord, unsupportedFlush, suspendedFlush, offlineRetry
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: ExpiryObservation.allCases)
+private func failedVerificationCannotReviveExpiredReportsAfterClockRollback(
+    observation: ExpiryObservation
+) async throws {
+    let fixture = Fixture()
+    let first = fixture.client(Backend([challenge, grants, accepted]))
+    try await first.enable()
+    try await first.flush()
+    await first.suspend()
+    try await first.record(.posted)
+    let onResume = observation == .unsupportedResume || observation == .offlineResume
+    fixture.advance(onResume ? fortnight : fortnight - 2)
+    let unavailable = Backend([], gate: false)
+    if observation == .offlineResume || observation == .offlineRetry {
+        await unavailable.failFirstVerification()
+    }
+    let restored = fixture.client(unavailable)
+    try await restored.resume()
+    if !onResume { #expect(fixture.vault.load()?.pending["posted"] != nil) }
+    switch observation {
+    case .unsupportedResume, .offlineResume: break
+    case .unsupportedRecord:
+        fixture.advance(2)
+        await #expect(throws: ClientError.distributionUnverified) { try await restored.record(.shared) }
+    case .unsupportedFlush, .suspendedFlush:
+        if observation == .suspendedFlush { await restored.suspend() }
+        fixture.advance(2)
+        try await restored.flush()
+    case .offlineRetry:
+        await unavailable.pauseVerification()
+        await unavailable.failFirstVerification()
+        fixture.advance(1)
+        let retry = Task { try await restored.flush() }
+        for await _ in unavailable.checking.stream {}
+        fixture.advance(1)
+        unavailable.releaseCheck.continuation.finish()
+        try await retry.value
+        #expect(await unavailable.verificationAttempts == 2)
+    }
+    await restored.suspend()
+    #expect(fixture.vault.load()?.pending.isEmpty == true)
+    fixture.advance(-1)
+    let production = Backend([accepted])
+    let next = fixture.client(production)
+    try await next.resume()
+    try await next.record(.posted)
+    try await next.flush()
+    #expect(await production.requests.isEmpty)
+}
+
+@Test func offlineEnrollmentAndLostParticipationAcknowledgementConsumeOneWindow() async throws {
+    let fixture = Fixture()
+    let api = Backend([lost, challenge, grants, lost])
+    let client = fixture.client(api)
+    try await client.enable(alreadyReached: [.posted, .posted])
+    try await client.flush()
+    await client.suspend()
+    let saved = try #require(fixture.vault.load())
+    #expect(saved.pending["posted"]?.deliveryDeadline == saved.original.addingTimeInterval(fortnight))
+    fixture.advance(fortnight - 2)
+    try await client.enable(alreadyReached: [.shared])
+    try await client.flush()
+    #expect(await api.submissions == [#"{"grant":"A"}"#])
+    #expect(fixture.vault.load()?.pending["shared"] == nil)
+    await client.suspend()
+    fixture.advance(2)
+    let next = fixture.client(api)
+    try await next.resume()
+    try await next.flush()
+    #expect(fixture.vault.load()?.enrollment == .closed)
+    #expect(fixture.vault.load()?.pending.isEmpty == true)
+}
+
+@Test(.timeLimit(.minutes(1))) func restoredVerificationCannotReleaseExpiredParticipation() async throws {
+    let fixture = Fixture()
+    let first = fixture.client(Backend([lost]))
+    try await first.enable(alreadyReached: [.posted])
+    try await first.flush()
+    await first.suspend()
+    fixture.advance(fortnight - 1)
+    let api = Backend([])
+    await api.pauseVerification()
+    let client = fixture.client(api)
+    let resuming = Task { try await client.resume() }
+    for await _ in api.checking.stream {}
+    fixture.advance(1)
+    api.releaseCheck.continuation.finish()
+    try await resuming.value
+    try await client.flush()
+    #expect(await api.requests.isEmpty)
+    #expect(fixture.vault.load()?.enrollment == .closed)
+}
+
+@Test func oldPendingWithoutEnqueueBoundCannotRestartOnUpgrade() async throws {
+    let fixture = Fixture()
+    let first = fixture.client(Backend([challenge, grants, accepted]))
+    try await first.enable()
+    try await first.flush()
+    await first.suspend()
+    try await first.record(.posted)
+    let saved = try JSONEncoder().encode(fixture.vault.load())
+    let legacy = String(decoding: saved, as: UTF8.self)
+        .replacingOccurrences(of: "deliveryDeadline", with: "deadline")
+    try fixture.vault.save(JSONDecoder().decode(Installation.self, from: Data(legacy.utf8)))
+    let api = Backend([])
+    let next = fixture.client(api)
+    try await next.resume()
+    try await next.record(.posted)
+    try await next.flush()
+    #expect(await api.requests.isEmpty)
+    #expect(fixture.vault.load()?.grants == ["shared": "C"])
+}
+
+@Test func transientFailureAllowsFreshVerifiedSnapshotOnSameClient() async throws {
+    let fixture = Fixture()
+    let api = Backend([challenge, grants, accepted, accepted])
+    await api.failFirstVerification()
+    let client = fixture.client(api)
+    await #expect(throws: ClientError.distributionUnverified) {
+        try await client.enable(alreadyReached: [.posted])
+    }
+    #expect(fixture.vault.load() == nil)
+    #expect(try fixture.vault.choice() == nil)
+    fixture.advance(60)
+    try await client.enable(alreadyReached: [.shared])
+    try await client.flush()
+    #expect(await api.submissions == [#"{"grant":"A"}"#, #"{"grant":"C"}"#])
+}
+
+@Test func withdrawalBeforeEnrollmentPermanentlyRetiresParticipation() async throws {
+    let fixture = Fixture()
+    let api = Backend([lost])
+    let client = fixture.client(api)
+    try await client.enable(alreadyReached: [.posted])
+    try await client.flush()
+    try await client.disable()
+    try await client.disable()
+    await #expect(throws: ClientError.collectionUnavailable) {
+        try await client.enable(alreadyReached: [.posted])
+    }
+    #expect(await client.consent == nil)
+    #expect(try fixture.vault.choice() == .off)
+    #expect(fixture.vault.load()?.pending.isEmpty == true)
+    #expect(await api.requests.count == 1)
+}
+
+@Test(arguments: [true, false])
+func legacyGrantWithUnknownQueueHistoryCannotBeReused(enabled: Bool) async throws {
+    let fixture = Fixture()
+    let first = fixture.client(Backend([challenge, grants, accepted]))
+    try await first.enable()
+    try await first.flush()
+    await first.suspend()
+    if !enabled { try await first.disable() }
+    // Older withdrawals left B available even if it had already been queued.
+    let saved = try JSONEncoder().encode(fixture.vault.load())
+    var legacy = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+    legacy.removeValue(forKey: "retentionVersion")
+    let data = try JSONSerialization.data(withJSONObject: legacy)
+    try fixture.vault.save(JSONDecoder().decode(Installation.self, from: data))
+    fixture.advance(20 * 86400)
+    let api = Backend([])
+    let next = fixture.client(api)
+    try await next.resume()
+    #expect(await next.consent == nil)
+    await #expect(throws: ClientError.collectionUnavailable) {
+        try await next.enable(alreadyReached: [.posted])
+    }
+    #expect(fixture.vault.load()?.enrollment == .closed)
+    #expect(fixture.vault.load()?.grants.isEmpty == true)
+    try await next.record(.posted)
+    try await next.flush()
+    #expect(await api.requests.isEmpty)
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: [true, false])
+func suspendedReservationIsClosedImmediatelyOnResume(duringGeneration: Bool) async throws {
+    let fixture = Fixture()
+    let api = Backend([challenge])
+    await api.pauseReservation(at: duringGeneration ? .keyGeneration : .attestation)
+    let client = fixture.client(api)
+    try await client.enable()
+    for await _ in api.reserved.stream {}
+    defer { api.releaseReservation.continuation.finish() }
+    func interrupt(_ client: isolated AnalyticsClient<Demo>) async throws {
+        #expect(client.consent != nil)
+        client.suspend()
+        try await client.resume()
+        #expect(client.consent == nil)
+        #expect(fixture.vault.load()?.enrollment == .closed)
+    }
+    try await interrupt(client)
+    #expect(await api.keys == 1)
+}
+
+@Test(.timeLimit(.minutes(1))) func concurrentFirstOptInsDeliverOnlyTheFirstSnapshot() async throws {
+    let fixture = Fixture()
+    let api = Backend([challenge, grants, accepted, accepted])
+    await api.pauseVerification()
+    let client = fixture.client(api)
+    let first = Task { try await client.enable(alreadyReached: [.posted]) }
+    for await _ in api.checking.stream {}
+    func joinVerification(_ client: isolated AnalyticsClient<Demo>) async throws {
+        api.releaseCheck.continuation.finish()
+        try await client.enable(alreadyReached: [.shared])
+    }
+    try await joinVerification(client)
+    try await first.value
+    let snapshot = try #require(fixture.vault.memory.withLock { $0.firstSave })
+    #expect(Set(snapshot.pending.keys) == ["joined", "posted"])
+    try await client.flush()
+    #expect(await api.verificationAttempts == 1)
+    #expect(await api.submissions == [#"{"grant":"A"}"#, #"{"grant":"B"}"#])
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: EnrollmentPause.allCases)
+private func lateEnrollmentCallbackCannotReopenExpiredParticipation(stage: EnrollmentPause) async throws {
+    let fixture = Fixture()
+    let offline = fixture.client(Backend([lost]))
+    try await offline.enable()
+    try await offline.flush()
+    await offline.suspend()
+    fixture.advance(14 * 86400 - 10)
+
+    let api = Backend([challenge], failure: stage == .serverUnavailable ? .serverUnavailable : nil)
+    await api.pauseReservation(at: stage)
+    let client = fixture.client(api)
+    try await client.resume()
+    for await _ in api.reserved.stream {}
+    defer { api.releaseReservation.continuation.finish() }
+    #expect(await client.consent != nil)
+    fixture.advance(10)
+    try await client.record(.posted)
+    #expect(fixture.vault.load()?.enrollment == .closed)
+    #expect(await client.consent == nil)
+
+    // A clock correction makes the old challenge appear valid again.
+    fixture.advance(-10)
+    api.releaseReservation.continuation.finish()
+    try await client.flush()
+    #expect(fixture.vault.load()?.enrollment == .closed)
+    #expect(await client.consent == nil)
+    await client.suspend()
+    let relaunched = fixture.client(api)
+    try await relaunched.resume()
+    try await relaunched.flush()
+    #expect(await relaunched.consent == nil)
+    #expect(fixture.vault.load()?.enrollment == .closed)
+    #expect(await api.requests.map(\.0) == [.challenge])
+    #expect(await api.keys == (stage == .challengeResponse ? 0 : 1))
+    let attestationStarted = stage == .attestation || stage == .serverUnavailable
+    #expect(await api.attestations.count == (attestationStarted ? 1 : 0))
 }
