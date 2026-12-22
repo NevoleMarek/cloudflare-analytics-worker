@@ -2,7 +2,15 @@
 
 Record opt-in, one-time iOS events with the [Swift client](sdk/Swift/README.md) and App Attest. Read aggregate counts from your own Cloudflare Worker and D1 database.
 
-The repository root is a Swift 6 package. Run `swift test` on macOS 14 or later with Xcode 16 or later. The tests use synthetic data and run offline.
+## Record a Swift event offline
+
+Run the Swift 6 example from the repository root on macOS 14 or later with Xcode 16 or later.
+
+```bash
+swift run --package-path examples/swift-generated
+```
+
+The example prints `saved_note`. The [demo plan](examples/plan.json) maps a save with kind `note` to this key. The [note handler](examples/swift-generated/Sources/main.swift) records the generated `.saved(.note)` event in memory. It sends nothing to a Worker. Run `swift test` at the package root for the offline SDK tests.
 
 ## Try a local report
 
@@ -48,7 +56,7 @@ npm run build
 npm test
 ```
 
-4. Deploy the registered plans before shipping the client. Follow the [Swift setup](sdk/Swift/README.md) with your Worker origin and generated event type. The [standalone Swift consumer](examples/swift-generated) demonstrates the library import. TypeScript output provides event types and plan metadata only.
+4. Deploy the registered plans before shipping the client. Follow the [Swift setup](sdk/Swift/README.md) with your Worker origin and generated event type. TypeScript output provides event types and plan metadata only.
 
 For changes, add a new JSON file with a higher `planVersion`. Register both versions, for example `registerPlans([v1, v2], [])`. Keep existing keys and meanings stable. Keep old plans registered for historical reports and outstanding grants. Repeat generation and checks in your own CI. Changing the signing key invalidates outstanding grants. The reporting token can rotate independently.
 
