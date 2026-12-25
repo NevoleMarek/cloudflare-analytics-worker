@@ -10,6 +10,8 @@ const query = z
   .partial()
   .extend({
     environment: cohort.environment.default("production"),
+    // Web counts are weaker evidence, so a report never mixes them with iOS.
+    platform: cohort.platform.default("ios"),
     planVersion: z.coerce.number().pipe(planVersion).optional(),
   });
 const ratioQuery = query
@@ -44,7 +46,7 @@ async function countRows(
       WHERE app = ?1 AND environment = ?2
         AND planVersion IN (SELECT value FROM json_each(?3))
         AND (?4 IS NULL OR participationWeek = ?4)
-        AND (?5 IS NULL OR platform = ?5)
+        AND platform = ?5
         AND (?6 IS NULL OR appVersion = ?6)
       GROUP BY participationWeek, appVersion, planVersion, platform
       ORDER BY participationWeek, appVersion, planVersion, platform`,
@@ -54,7 +56,7 @@ async function countRows(
       input.environment,
       JSON.stringify(plans.map((plan) => plan.planVersion)),
       input.participationWeek ?? null,
-      input.platform ?? null,
+      input.platform,
       input.appVersion ?? null,
     )
     .all<{ planVersion: number; counts: string }>();
