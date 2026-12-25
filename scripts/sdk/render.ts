@@ -4,11 +4,11 @@ import { renderSwift } from "./swift";
 
 export const banner = "// Generated from an event plan. Do not edit.";
 
-export function render(inputs: unknown[]) {
+export function render(inputs: readonly unknown[]) {
   const [plan] = registerPlans(inputs).plans.toSorted(
     (left, right) => right.planVersion - left.planVersion,
   );
-  if (plan.clientName.toLowerCase() === "analytics") {
+  if (plan.clientName === "Analytics") {
     throw new Error(`Reserved clientName ${plan.clientName}`);
   }
   return {

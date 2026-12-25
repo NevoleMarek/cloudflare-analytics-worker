@@ -1,7 +1,7 @@
 import type { appleVerifier } from "./apple";
 import { type Plan, parsePlan } from "./plan";
 
-export function registerPlans(sources: unknown[]) {
+export function registerPlans(sources: readonly unknown[]) {
   const plans = sources.map((source) => parsePlan(source));
   const app = plans[0]?.app;
   if (

@@ -14,9 +14,9 @@ const {
   },
   allowPositionals: true,
 });
-if (!positionals.length || (!swift && !typescript)) {
+if (!positionals.length || swift === typescript) {
   throw Error(
-    "Usage: bun run generate [--check] [--swift Events.swift] [--typescript events.ts] plan.json ...",
+    "Usage: bun run generate [--check] [--swift Events.swift] [--typescript events.ts] plan.json ... (output paths must differ)",
   );
 }
 const plans = await Promise.all(

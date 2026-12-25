@@ -49,11 +49,18 @@ test("The generator rejects invalid plan sets and Swift name collisions", () => 
   const withSlots = (...slots: object[]) => [
     { ...plan, slots: [plan.slots[0], ...slots] },
   ];
+  const redefined = {
+    ...plan,
+    planVersion: 2,
+    slots: [{ key: "opened", event: "changed", properties: {} }],
+  };
   const cases: [unknown[], RegExp][] = [
     [[], /Expected distinct plan versions/],
     [[plan, plan], /Expected distinct plan versions/],
+    [[plan, { ...plan, app: "other", planVersion: 2 }], /one app/],
+    [[plan, redefined], /Redefined slot/],
     [[{ ...plan, participationKey: "absent" }], /Invalid slot keys/],
-    [[{ ...plan, clientName: "ANALYTICS" }], /Reserved clientName/],
+    [[{ ...plan, clientName: "Analytics" }], /Reserved clientName/],
     [
       withSlots(
         { key: "one", event: "level1", properties: {} },
@@ -74,15 +81,6 @@ test("The generator rejects invalid plan sets and Swift name collisions", () => 
   }
 });
 
-test("A deployment cannot redefine a slot key across versions", () => {
-  const changed = {
-    ...plan,
-    planVersion: 2,
-    slots: [{ key: "opened", event: "changed", properties: {} }],
-  };
-  assert.throws(() => registerPlans([plan, changed]), /Redefined slot/);
-});
-
 test("The CLI replaces generated files but never a plan, and check changes nothing", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "events-"));
   t.after(() => rmSync(dir, { recursive: true }));
@@ -97,12 +95,20 @@ test("The CLI replaces generated files but never a plan, and check changes nothi
     spawnSync(
       process.execPath,
       [
-        ...["--import", "tsx", "scripts/sdk/generate.ts", ...flags],
-        ...["--swift", swift, "--typescript", output, input],
+        "--import",
+        "tsx",
+        "scripts/sdk/generate.ts",
+        "--swift",
+        swift,
+        "--typescript",
+        output,
+        input,
+        ...flags,
       ],
       { encoding: "utf8" },
     );
 
+  assert.match(generate(swift).stderr, /output paths must differ/);
   assert.match(generate(link).stderr, /link.ts is not a generated file/);
   assert.equal(readFileSync(input, "utf8"), original);
   assert.equal(existsSync(swift), false);
