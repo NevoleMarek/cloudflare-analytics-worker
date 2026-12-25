@@ -4,7 +4,7 @@ import type { ScheduledController } from "@cloudflare/workers-types";
 import worker from "../src/index";
 import { local } from "./local";
 
-test("Enrollment binds app and IDs, grants need their own signature, challenges last five minutes and grants expire a year after week end", async () => {
+test("Enrollment binds app and IDs, grants need their own signature, challenges last one day and grants expire a year after week end", async () => {
   await using demo = await local(8921);
   const { challenge } = (await (
     await demo.post("challenge", demo.input)
@@ -24,7 +24,9 @@ test("Enrollment binds app and IDs, grants need their own signature, challenges 
   const [grant, other] = issued.grants.map((item) => item.grant.split("."));
   const forged = [grant[0], grant[1], other[2]].join(".");
   assert.equal((await demo.post("submit", { grant: forged })).status, 401);
-  demo.clock.now += 300000;
+  demo.clock.now += 86_400_000 - 1;
+  assert.equal((await demo.post("enroll", proof)).status, 200);
+  demo.clock.now += 1;
   assert.equal((await demo.post("enroll", proof)).status, 401);
   // ISO week 2099-W01 ends at midnight UTC on January 5.
   const expiry = Date.UTC(2100, 0, 5);
