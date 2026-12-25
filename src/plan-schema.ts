@@ -10,7 +10,11 @@ const eventIds = z
   .max(maxSlots)
   .refine((ids) => new Set(ids).size === ids.length);
 export const context = z.object({ ...cohort, planVersion, planDigest: digest });
-export const commitments = z.strictObject({ ...context.shape, eventIds });
+export const commitments = z.strictObject({
+  ...context.shape,
+  platform: z.literal("ios"),
+  eventIds,
+});
 export const challengeClaims = z.strictObject({
   ...context.shape,
   app: z.string(),
@@ -20,6 +24,7 @@ export const challengeClaims = z.strictObject({
   jti: z.uuidv4(),
   idsDigest: digest,
 });
+// Receipts store a digest of these claims in this order, so it must not change.
 export const grantClaims = z.strictObject({
   ...context.shape,
   ...slot.shape,
@@ -34,5 +39,11 @@ export const enrollment = z.strictObject({
   keyId: z.base64().length(44),
   attestation: z.base64().min(4).max(24_576),
   eventIds,
+});
+export const webEnrollment = z.strictObject({
+  planVersion,
+  planDigest: digest,
+  eventIds,
+  token,
 });
 export const submission = z.strictObject({ grant: token });
