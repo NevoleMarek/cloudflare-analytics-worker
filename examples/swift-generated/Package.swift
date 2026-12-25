@@ -8,7 +8,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "ExampleConsumer",
-            dependencies: [.product(name: "AnalyticsClient", package: "Worker")],
+            dependencies: [.product(name: "WorkerAnalytics", package: "Worker")],
             path: "Sources"
         )
     ]

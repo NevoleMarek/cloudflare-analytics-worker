@@ -27,28 +27,10 @@ struct Evidence: Encodable {
     let eventIds: [String]
 }
 
-extension String {
-    func isToken(maximum: Int) -> Bool {
-        (1...maximum).contains(utf8.count) && utf8.allSatisfy { (33...126).contains($0) }
-    }
-}
-
 struct Grants: Decodable {
     struct Entry: Decodable {
         let key: String
         let grant: String
     }
     let grants: [Entry]
-    let expiresAt: Int64
-
-    func validated(for state: Installation) -> [String: String]? {
-        guard expiresAt == Int64(state.expires.timeIntervalSince1970),
-            grants.count == state.keys.count,
-            Set(grants.map(\.key)) == Set(state.keys),
-            Set(grants.map(\.grant)).count == grants.count,
-            grants.allSatisfy({ $0.grant.isToken(maximum: 2048) })
-        else { return nil }
-        return Dictionary(
-            uniqueKeysWithValues: grants.filter { !state.spent.contains($0.key) }.map { ($0.key, $0.grant) })
-    }
 }

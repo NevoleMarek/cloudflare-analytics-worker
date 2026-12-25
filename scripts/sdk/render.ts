@@ -8,11 +8,8 @@ export function render(inputs: readonly unknown[]) {
   const [plan] = registerPlans(inputs).plans.toSorted(
     (left, right) => right.planVersion - left.planVersion,
   );
-  if (plan.clientName === "Analytics") {
-    throw new Error(`Reserved clientName ${plan.clientName}`);
-  }
   return {
-    swift: [banner, "import AnalyticsClient", renderSwift(plan)].join("\n\n"),
+    swift: [banner, "import WorkerAnalytics", renderSwift(plan)].join("\n\n"),
     typescript: [banner, renderTypeScript(plan)].join("\n\n"),
   };
 }

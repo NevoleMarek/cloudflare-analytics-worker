@@ -2,17 +2,17 @@
 import PackageDescription
 
 let package = Package(
-    name: "AnalyticsClient",
+    name: "WorkerAnalytics",
     platforms: [.iOS(.v17), .macOS(.v14)],
-    products: [.library(name: "AnalyticsClient", targets: ["AnalyticsClient"])],
+    products: [.library(name: "WorkerAnalytics", targets: ["WorkerAnalytics"])],
     targets: [
         .target(
-            name: "AnalyticsClient", path: "sdk/Swift/Sources/AnalyticsClient",
+            name: "WorkerAnalytics", path: "sdk/Swift/Sources/WorkerAnalytics",
             resources: [.process("PrivacyInfo.xcprivacy")]
         ),
         .testTarget(
-            name: "AnalyticsClientTests", dependencies: ["AnalyticsClient"],
-            path: "sdk/Swift/Tests/AnalyticsClientTests"
+            name: "WorkerAnalyticsTests", dependencies: ["WorkerAnalytics"],
+            path: "sdk/Swift/Tests/WorkerAnalyticsTests"
         )
     ]
 )
