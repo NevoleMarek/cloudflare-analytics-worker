@@ -15,4 +15,4 @@ bun run test
 
 4. Deploy the registered plans before shipping the client. Follow the [iOS setup](ios.md) with your Worker origin and generated event type. TypeScript output provides event types and plan metadata only.
 
-For changes, add a new JSON file with a higher `planVersion`. Register both versions, for example `registerPlans([v1, v2], [])`. Keep existing keys and meanings stable. Keep old plans registered for historical reports and outstanding grants. Repeat generation and checks in your own CI.
+For changes, add a new JSON file with a higher `planVersion`. Register both versions, for example `registerPlans([v1, v2])`. Keep existing keys and meanings stable. Keep old plans registered for historical reports and outstanding grants. Repeat generation and checks in your own CI.

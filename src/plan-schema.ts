@@ -9,9 +9,9 @@ const eventIds = z
   .min(1)
   .max(maxSlots)
   .refine((ids) => new Set(ids).size === ids.length);
-const context = z.object({ ...cohort, planVersion, planDigest: digest });
-const commitments = z.strictObject({ ...context.shape, eventIds });
-const challengeClaims = z.strictObject({
+export const context = z.object({ ...cohort, planVersion, planDigest: digest });
+export const commitments = z.strictObject({ ...context.shape, eventIds });
+export const challengeClaims = z.strictObject({
   ...context.shape,
   app: z.string(),
   aud: z.literal("event-enroll-v2"),
@@ -20,7 +20,7 @@ const challengeClaims = z.strictObject({
   jti: z.uuidv4(),
   idsDigest: digest,
 });
-const grantClaims = z.strictObject({
+export const grantClaims = z.strictObject({
   ...context.shape,
   ...slot.shape,
   eventId,
@@ -29,18 +29,10 @@ const grantClaims = z.strictObject({
   exp: z.int(),
 });
 const token = z.string().min(1).max(2048);
-const enrollment = z.strictObject({
+export const enrollment = z.strictObject({
   challenge: token,
   keyId: z.base64().length(44),
   attestation: z.base64().min(4).max(24_576),
   eventIds,
 });
-const submission = z.strictObject({ grant: token });
-export {
-  context,
-  commitments,
-  challengeClaims,
-  grantClaims,
-  enrollment,
-  submission,
-};
+export const submission = z.strictObject({ grant: token });
