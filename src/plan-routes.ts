@@ -28,7 +28,7 @@ export function planRoutes(
   }: {
     apps: ReadonlyArray<{
       registry: Registry;
-      verifier: Authenticator;
+      verifier?: Authenticator;
       webVerifier?: WebVerifier;
     }>;
     clock: () => number;
@@ -54,7 +54,7 @@ export function planRoutes(
     // Requests carry no cookies, and Turnstile limits which sites can enroll.
     if (webVerifier) api.use(`${prefix}/web/*`, cors({ maxAge: 86_400 }));
     for (const [client, name, maxSize, handle] of actions) {
-      if (client === "web" && !webVerifier) continue;
+      if (!(client === "web" ? webVerifier : verifier)) continue;
       api.post(
         `${prefix}/${client}/events/v2/${name}`,
         bodyLimit({ maxSize }),

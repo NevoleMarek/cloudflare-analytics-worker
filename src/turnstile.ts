@@ -22,8 +22,7 @@ export function turnstileVerifier(secret: string) {
       "https://challenges.cloudflare.com/turnstile/v0/siteverify",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ secret, response }),
+        body: new URLSearchParams({ secret, response }),
         // Answer before the browser gives up on a stalled check.
         signal: AbortSignal.timeout(10_000),
       },

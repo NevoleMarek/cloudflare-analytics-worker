@@ -35,10 +35,12 @@ export default {
   fetch(request: Request, env: Bindings) {
     const { data } = configuration.safeParse(env);
     if (!env.DB || !data) return new Response("Unconfigured", { status: 503 });
-    const verifier = appleVerifier({
-      teamIdentifier: data.APPLE_TEAM_ID,
-      bundleIdentifier: data.APPLE_BUNDLE_ID,
-    });
+    const verifier = data.APPLE_TEAM_ID
+      ? appleVerifier({
+          teamIdentifier: data.APPLE_TEAM_ID,
+          bundleIdentifier: data.APPLE_BUNDLE_ID,
+        })
+      : undefined;
     const webVerifier = data.TURNSTILE_SECRET_KEY
       ? turnstileVerifier(data.TURNSTILE_SECRET_KEY)
       : undefined;

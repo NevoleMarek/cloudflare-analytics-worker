@@ -48,8 +48,8 @@ async function countRows(
         AND (?4 IS NULL OR participationWeek = ?4)
         AND platform = ?5
         AND (?6 IS NULL OR appVersion = ?6)
-      GROUP BY participationWeek, appVersion, planVersion, platform
-      ORDER BY participationWeek, appVersion, planVersion, platform`,
+      GROUP BY participationWeek, appVersion, planVersion
+      ORDER BY participationWeek, appVersion, planVersion`,
     )
     .bind(
       registry.app,

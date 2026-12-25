@@ -24,6 +24,7 @@ export const challengeClaims = z.strictObject({
   jti: z.uuidv4(),
   idsDigest: digest,
 });
+// Receipts store a digest of these claims in this order, so it must not change.
 export const grantClaims = z.strictObject({
   ...context.shape,
   ...slot.shape,

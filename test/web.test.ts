@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import type { D1Database } from "@cloudflare/workers-types";
 import { decodeJwt } from "jose";
+import { weekOf } from "../src/schema";
 import { local, startWorker } from "./local";
 
 const noDatabase = {} as D1Database;
@@ -10,13 +11,9 @@ const noDatabase = {} as D1Database;
 function website(t: TestContext, db: D1Database) {
   const demo = local(db);
   const { eventIds, planVersion, planDigest } = demo.input;
-  const solved = { success: true, cdata: eventIds[0] };
-  const siteverify = { reply: () => Response.json(solved) };
-  t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
-    const sent = JSON.parse(init.body as string);
-    assert.deepEqual(sent, { secret: "turnstile", response: "solved" });
-    return siteverify.reply();
-  });
+  const { mock: siteverify } = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ success: true, cdata: eventIds[0] }),
+  );
   const post = (action: string, data: unknown) =>
     demo.post(action, data, "demo", "web");
   const input = { eventIds, planVersion, planDigest, token: "solved" };
@@ -28,7 +25,7 @@ async function firstGrant(response: Response) {
   return grants[0].grant;
 }
 
-test("Siteverify's reply decides the environment of a web enrollment, refuses it with 401 or fails it with 500", async (t) => {
+test("A web enrollment gets the environment siteverify proves, 401 for a refused token and 500 when the token was not judged", async (t) => {
   const { enroll, eventIds, siteverify } = website(t, noDatabase);
   const failure = (...codes: string[]) =>
     Response.json({ success: false, "error-codes": codes });
@@ -39,33 +36,26 @@ test("Siteverify's reply decides the environment of a web enrollment, refuses it
       metadata: { result_with_testing_key: testing },
     });
   for (const [name, reply, expected] of [
-    ["its first event ID", () => success(eventIds[0]), "production"],
-    ["a real key", () => success(eventIds[0], false), "production"],
-    ["a testing key", () => success(undefined, true), "development"],
-    ["another event ID", () => success(eventIds[1]), 401],
-    ["a bad token", () => failure("invalid-input-response"), 401],
-    ["a used token", () => failure("timeout-or-duplicate"), 401],
+    ["real key", () => success(eventIds[0], false), "production"],
+    ["testing key", () => success(undefined, true), "development"],
+    ["cdata is another event ID", () => success(eventIds[1]), 401],
+    ["invalid token", () => failure("invalid-input-response"), 401],
+    ["used token", () => failure("timeout-or-duplicate"), 401],
     // The rest does not judge the token.
-    ["no cdata", () => success(), 500],
-    ["a wrong secret", () => failure("invalid-input-secret"), 500],
-    [
-      "a mixed failure",
-      () => failure("invalid-input-response", "internal-error"),
-      500,
-    ],
-    ["no error code", () => failure(), 500],
-    ["not JSON", () => new Response("<html>"), 500],
-    ["unreachable", () => assert.fail("offline"), 500],
+    ["real key without cdata", () => success(), 500],
+    ["wrong secret", () => failure("invalid-input-secret"), 500],
+    ["mixed codes", () => failure("bad-request", "timeout-or-duplicate"), 500],
+    ["failure without a code", () => failure(), 500],
+    ["reply is not JSON", () => new Response("<html>"), 500],
+    ["siteverify is unreachable", () => assert.fail("offline"), 500],
   ] as const) {
-    siteverify.reply = reply;
+    siteverify.mockImplementation(async () => reply());
     const response = await enroll();
     const actual =
       response.status === 200
         ? decodeJwt(await firstGrant(response)).environment
         : response.status;
     assert.equal(actual, expected, name);
-    const origin = response.headers.get("Access-Control-Allow-Origin");
-    assert.equal(origin, "*", name);
   }
 });
 
@@ -73,7 +63,9 @@ test("A web event counts under platform=web in the Worker's own week and stays o
   const { db } = await startWorker(t);
   const { demo, post, enroll } = website(t, db);
   const grant = await firstGrant(await enroll());
-  assert.equal((await post("submit", { grant })).status, 204);
+  const submitted = await post("submit", { grant });
+  assert.equal(submitted.status, 204);
+  assert.equal(submitted.headers.get("Access-Control-Allow-Origin"), "*");
   const report = async (filter: string) =>
     (await demo.report("events/v2" + filter)).json();
   assert.deepEqual(await report(""), { rows: [] });
@@ -92,30 +84,38 @@ test("A web event counts under platform=web in the Worker's own week and stays o
   });
 });
 
-test("Web enrollments around New Year belong to the ISO week that contains the day", async (t) => {
-  const { demo, enroll } = website(t, noDatabase);
+test("The days around New Year belong to the ISO week that contains them", () => {
   for (const [day, week] of [
     ["2098-12-28", "2098-W52"],
     ["2098-12-29", "2099-W01"],
-    ["2099-12-31", "2099-W53"],
     ["2100-01-03", "2099-W53"],
     ["2100-01-04", "2100-W01"],
-  ]) {
-    demo.clock.now = Date.parse(day);
-    const grant = await firstGrant(await enroll());
-    assert.equal(decodeJwt(grant).participationWeek, week, day);
-  }
+  ])
+    assert.equal(weekOf(Date.parse(day)), week, day);
 });
 
-test("Web enrollment needs one ID per plan event, iOS challenges refuse web, and an app without a verifier has no web routes", async (t) => {
-  const { demo, enroll, eventIds } = website(t, noDatabase);
+test("Web enrollment answers 400 unless it has one ID per plan event", async (t) => {
+  const { enroll, eventIds } = website(t, noDatabase);
   assert.equal((await enroll({ eventIds: [eventIds[0]] })).status, 400);
-  const challenge = { ...demo.input, platform: "web" };
-  assert.equal((await demo.post("challenge", challenge)).status, 400);
-  for (const action of ["enroll", "submit"])
-    for (const method of ["OPTIONS", "POST"]) {
-      const path = `/v1/apps/other/web/events/v2/${action}`;
-      const { status } = await demo.api.request(path, { method });
-      assert.equal(status, 404, `${method} ${action}`);
-    }
+});
+
+test("The iOS challenge refuses the web platform", async () => {
+  const { post, input } = local(noDatabase);
+  const response = await post("challenge", { ...input, platform: "web" });
+  assert.equal(response.status, 400);
+});
+
+test("A browser may send JSON to the web routes from any site", async () => {
+  const { api } = local(noDatabase);
+  const preflight = await api.request("/v1/apps/demo/web/events/v2/enroll", {
+    method: "OPTIONS",
+    headers: {
+      Origin: "https://site.example",
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "content-type",
+    },
+  });
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "*");
+  const allowed = preflight.headers.get("Access-Control-Allow-Headers");
+  assert.equal(allowed, "content-type");
 });

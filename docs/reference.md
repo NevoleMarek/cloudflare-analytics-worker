@@ -8,7 +8,7 @@ The Swift client is optional. Native clients POST JSON to `/v1/apps/{app}/native
 
 With a [Turnstile secret](deploy.md#accept-web-events), browsers on any origin can POST JSON to `/v1/apps/{app}/web/events/v2/{action}`. Without one these routes return HTTP 404.
 
-- `enroll` takes `planVersion`, `planDigest`, `eventIds` and a Turnstile `token`, and answers like native enrollment. HTTP 401 means Turnstile refused the token, HTTP 500 that it could not be checked.
+- `enroll` takes `planVersion`, `planDigest`, `eventIds` and a Turnstile `token`, and answers like native enrollment. HTTP 401 means Turnstile refused the token or its `cData` is not the first event ID, HTTP 500 that the token could not be checked.
 - `submit` takes a `grant` and answers like native submission.
 
 Send one random UUIDv4 per plan slot in `eventIds`, in plan order. Set the widget's `cData` to the first one in lowercase. The Worker sets the participation week by its own clock and the app version to `0.0.0`.
@@ -49,4 +49,4 @@ const registry = registerPlans([source]);
 const { swift, typescript } = render([source]);
 ```
 
-Run generation at build time. For request handling, follow [the Worker entry point](../src/index.ts) with your own registry. Validate both secrets and Apple identifiers. Mount `planRoutes` on Hono with your D1 binding, registry and `appleVerifier`. Add `webVerifier: turnstileVerifier(secret)` to an app to mount its web routes. `planRoutes` throws if the signing key is not 64 lowercase hexadecimal characters. `planRoutes` owns `/v1/apps/{app}/`; other routes mounted there afterwards get `Cache-Control: no-store`, and those under `report/` need the report token. Apply [the schema](../migrations/0001_events.sql) and schedule receipt cleanup in your deployment.
+Run generation at build time. For request handling, follow [the Worker entry point](../src/index.ts) with your own registry. Validate both secrets and Apple identifiers. Mount `planRoutes` on Hono with your D1 binding and registry. Give each app `verifier: appleVerifier(…)` for iOS routes, `webVerifier: turnstileVerifier(secret)` for web routes, or both. `planRoutes` throws if the signing key is not 64 lowercase hexadecimal characters. `planRoutes` owns `/v1/apps/{app}/`; other routes mounted there afterwards get `Cache-Control: no-store`, and those under `report/` need the report token. Apply [the schema](../migrations/0001_events.sql) and schedule receipt cleanup in your deployment.

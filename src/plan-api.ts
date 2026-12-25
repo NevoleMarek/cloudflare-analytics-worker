@@ -19,7 +19,7 @@ import { dayMs, eligible, grantExpiry, weekOf } from "./schema";
 interface Session {
   db: D1Database;
   registry: Registry;
-  verifier: Authenticator;
+  verifier?: Authenticator;
   webVerifier?: WebVerifier;
   key: Uint8Array;
   now: number;
@@ -91,7 +91,7 @@ export async function enroll(c: Context, input: unknown, session: Session) {
     !plan ||
     claims.app !== plan.app ||
     claims.idsDigest !== hash(eventIds.join("\n")) ||
-    session.verifier.enroll(proof, claims.environment, session.now) === null
+    !session.verifier?.enroll(proof, claims.environment, session.now)
   ) {
     return c.body(null, 401);
   }
@@ -135,7 +135,6 @@ async function issue(
       key: item.key,
       grant: await sign(
         {
-          // Receipts store a digest of these claims, so their order must not change.
           ...cohort,
           app: plan.app,
           ...item,
