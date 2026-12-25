@@ -17,7 +17,7 @@ Web enrollment is off until you set a [Turnstile](https://developers.cloudflare.
 2. Store the widget's secret key with `bunx wrangler secret put TURNSTILE_SECRET_KEY`. A wrong secret returns HTTP 500 on every web enrollment.
 3. Without an iOS app, leave both `APPLE_TEAM_ID` and `APPLE_BUNDLE_ID` blank. The Worker accepts blank values only with a Turnstile secret, and its iOS routes return HTTP 404.
 
-For local development, use Cloudflare's [test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/). Their events count as `development`. Never set a test secret on a deployed Worker: it accepts anyone.
+For local development, use [test keys](web.md#use). Never set a test secret on a deployed Worker: it accepts anyone.
 
 ## Try a local checkout instead
 

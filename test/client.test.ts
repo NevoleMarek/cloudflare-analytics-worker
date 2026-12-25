@@ -7,64 +7,60 @@ import { local, startWorker } from "./local";
 
 // Connects clients to the real routes. Storage, page and Turnstile are stand-ins.
 function browser(t: TestContext, db: D1Database) {
-  const demo = local(db);
+  const { api, report } = local(db);
   const stored = new Map<string, string>();
+  const window = new EventTarget();
   const site = {
+    report,
     stored,
+    window,
     steps: [] as string[],
     // Runs after each step took effect. It may throw or replace the reply.
     after: (_step: string): Response | void => {},
     full: false,
     open: () =>
-      new AnalyticsClient(demoPlan, {
-        url: "https://worker.example",
-        sitekey: "test",
-      }),
-    // Deliveries queue on the same lock, so this waits for all of them.
-    settled: () => navigator.locks.request("analytics:demo", () => {}),
-    async counts() {
-      const report = await demo.report("events/v2?platform=web");
-      const { rows } = (await report.json()) as { rows: { counts: unknown }[] };
-      return rows.map((row) => row.counts);
-    },
+      new AnalyticsClient(demoPlan, { url: "https://api.test", sitekey: "x" }),
+    // Waits for all deliveries on this lock, but not for a forgotten challenge.
+    settled: () =>
+      navigator.locks.request(
+        "analytics:demo",
+        { signal: AbortSignal.timeout(10_000) },
+        () => {},
+      ),
   };
   const step = (name: string) => {
     site.steps.push(name);
     return site.after(name);
   };
-  const localStorage = {
-    getItem: (key: string) => stored.get(key) ?? null,
-    removeItem: (key: string) => stored.delete(key),
-    setItem(key: string, value: string) {
-      if (site.full) throw new DOMException("full", "QuotaExceededError");
-      stored.set(key, value);
-    },
-  };
-  const element = { isConnected: true, remove() {} };
+  const element = { isConnected: true, style: {}, remove() {} };
   const document = { createElement: () => element, body: { appendChild() {} } };
   const turnstile = {
-    render(
-      _: unknown,
-      options: { cData: string; callback(token: string): void },
-    ) {
+    render(_: unknown, options: Record<string, any>) {
       step("challenge");
-      options.callback(options.cData);
+      // After an opt-out only the client can end the challenge.
+      if (stored.size) options.callback(options.cData);
     },
   };
-  for (const [name, value] of Object.entries({
-    localStorage,
-    document,
-    turnstile,
-  }))
-    Object.defineProperty(globalThis, name, { configurable: true, value });
+  Object.assign(globalThis, { window, document, turnstile });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      removeItem: (key: string) => stored.delete(key),
+      setItem(key: string, value: string) {
+        if (site.full) throw new DOMException("full", "QuotaExceededError");
+        stored.set(key, value);
+      },
+    },
+  });
   t.mock.method(console, "debug", () => {});
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     // Cloudflare returns the cData the token was made for, here the token itself.
     if (url.endsWith("/siteverify")) {
-      const { response } = JSON.parse(init.body as string);
-      return Response.json({ success: true, cdata: response });
+      const cdata = (init.body as URLSearchParams).get("response");
+      return Response.json({ success: true, cdata });
     }
-    const reply = await demo.api.request(url, init);
+    const reply = await api.request(url, init);
     return step(url.split("/").at(-1)!) ?? reply;
   });
   return site;
@@ -73,7 +69,7 @@ function browser(t: TestContext, db: D1Database) {
 const lost = () => assert.fail("reply lost");
 const unavailable = () => new Response(null, { status: 503 });
 
-test("Nothing happens before opt-in, then two tabs count each event once and retry a failed step once per event", async (t) => {
+test("Nothing happens before opt-in, then competing tabs and page loads retry each failed step and count each event once", async (t) => {
   const { db } = await startWorker(t);
   const site = browser(t, db);
   const [first, second] = [site.open(), site.open()];
@@ -88,31 +84,35 @@ test("Nothing happens before opt-in, then two tabs count each event once and ret
   await site.settled();
   assert.deepEqual(site.steps, ["challenge"]);
   for (const [failing, reply, expected] of [
-    ["enroll", lost, ["challenge", "enroll"]],
-    ["enroll", unavailable, ["challenge", "enroll"]],
-    ["submit", lost, ["challenge", "enroll", "submit"]],
-    ["submit", unavailable, ["submit"]],
+    ["enroll", lost, ["challenge", "enroll", "challenge", "enroll"]],
+    ["submit", unavailable, ["challenge", "enroll", "submit", "submit"]],
     ["none", lost, ["submit", "submit"]],
     ["none", lost, []],
   ] as const) {
     site.steps.length = 0;
     site.after = (step) => (step === failing ? reply() : undefined);
     second.record("saved_note");
+    site.open();
     await site.settled();
     assert.deepEqual(site.steps, expected, failing);
   }
-  assert.deepEqual(await site.counts(), [{ opened: 1, saved_note: 1 }]);
+  const report = await site.report("events/v2?platform=web");
+  assert.partialDeepStrictEqual(await report.json(), {
+    rows: [{ counts: { opened: 1, saved_note: 1 } }],
+  });
 });
 
-test("Opting out during a challenge, enrollment or submission erases storage, ends delivery and allows a new opt-in", async (t) => {
+test("Opting out in another tab during a challenge, enrollment or submission erases storage, ends delivery and allows a new opt-in", async (t) => {
   const { db } = await startWorker(t);
   const site = browser(t, db);
   const steps = ["challenge", "enroll", "submit"];
   for (const moment of steps) {
     site.steps.length = 0;
-    const client = site.open();
+    const [client, other] = [site.open(), site.open()];
     site.after = (step) => {
-      if (step === moment) client.disable();
+      if (step !== moment) return;
+      other.disable();
+      site.window.dispatchEvent(new Event("storage"));
     };
     client.enable();
     await site.settled();
@@ -156,7 +156,7 @@ test("Full or damaged storage never breaks the site, and collection recovers", a
   client.record("saved_note");
   await site.settled();
   site.full = false;
-  for (const damaged of ["{", "null", "{}", '{"queue":[],"grants":{}}']) {
+  for (const damaged of ["{", "null", "{}", '{"recorded":[],"grants":{}}']) {
     site.stored.set("analytics:demo:state", damaged);
     site.steps.length = 0;
     client.record("saved_note");

@@ -6,22 +6,16 @@ interface Plan {
   readonly slots: readonly { readonly key: string }[];
 }
 interface State {
-  // Event keys waiting to be sent, participation first.
-  queue: string[];
-  // Present after enrollment. An event without a grant has already been sent.
-  grants?: Grant[];
-}
-interface Grant {
-  key: string;
-  grant: string;
+  // Every event key recorded so far, participation first.
+  recorded: string[];
+  // Unused grants, present after enrollment. Each event's grant goes once it is sent.
+  grants?: { key: string; grant: string }[];
 }
 interface Turnstile {
   render(box: HTMLElement, options: object): string | null | undefined;
   remove(widget: string): void;
 }
 
-const turnstileScript =
-  "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 const timeout = 30_000;
 const enrollmentWindow = 14 * 86_400_000;
 
@@ -76,10 +70,9 @@ export class AnalyticsClient<const P extends Plan> {
   record(key: P["slots"][number]["key"]) {
     if (!this.enabled) return;
     try {
-      this.#update((state) => {
-        const sent = state.grants?.every((item) => item.key !== key);
-        if (!sent && !state.queue.includes(key)) state.queue.push(key);
-      });
+      const state = this.#load();
+      if (!state.recorded.includes(key)) state.recorded.push(key);
+      this.#save(state);
     } catch (error) {
       console.debug("Analytics event not saved:", error);
     }
@@ -95,20 +88,18 @@ export class AnalyticsClient<const P extends Plan> {
     }
   }
 
-  // Missing or damaged state starts over, with participation waiting.
+  // Missing or damaged state starts over, with participation recorded.
   #load(): State {
     try {
       const state = JSON.parse(localStorage.getItem(this.#stateKey)!);
-      if (Array.isArray(state.queue) && Array.isArray(state.grants ?? []))
+      if (Array.isArray(state.recorded) && Array.isArray(state.grants ?? []))
         return state;
     } catch {}
-    return { queue: [this.#plan.participationKey] };
+    return { recorded: [this.#plan.participationKey] };
   }
 
-  // ponytail: another tab writing in the same instant can drop one update.
-  #update(change: (state: State) => void) {
-    const state = this.#load();
-    change(state);
+  // Another tab writing in the same instant can drop one update.
+  #save(state: State) {
     localStorage.setItem(this.#stateKey, JSON.stringify(state));
   }
 
@@ -125,6 +116,11 @@ export class AnalyticsClient<const P extends Plan> {
   }
 
   async #send() {
+    // A client created in <head> has no page to run the challenge in yet.
+    if (document.readyState === "loading")
+      await new Promise((ready) =>
+        document.addEventListener("DOMContentLoaded", ready),
+      );
     const consent = this.#consent();
     if (consent === null) return;
     if (!this.#load().grants) {
@@ -136,27 +132,22 @@ export class AnalyticsClient<const P extends Plan> {
       const input = { planVersion, planDigest, eventIds, token };
       const response = await this.#post("enroll", input);
       if (response.status !== 200) return;
-      const { grants }: { grants: Grant[] } = await response.json();
+      const { grants } = (await response.json()) as Required<State>;
       if (this.#consent() !== consent) return;
-      this.#update((state) => {
-        // Another tab's grants can appear late. Replacing used ones would count twice.
-        state.grants ??= grants;
-      });
+      // Another tab's grants can appear late. Replacing used ones would count twice.
+      this.#save({ grants, ...this.#load() });
     }
     while (this.#consent() === consent) {
-      const { queue, grants } = this.#load();
-      const key = queue[0];
-      if (!key || !grants) return;
-      const grant = grants.find((item) => item.key === key)?.grant;
-      if (grant) {
-        const { status } = await this.#post("submit", { grant });
-        if (![204, 401, 409].includes(status)) return;
-        if (this.#consent() !== consent) return;
-      }
-      this.#update((state) => {
-        state.queue = state.queue.filter((item) => item !== key);
-        state.grants = grants.filter((item) => item.key !== key);
-      });
+      const { recorded, grants = [] } = this.#load();
+      const next = recorded
+        .map((key) => grants.find((item) => item.key === key))
+        .find((item) => item);
+      if (!next) return;
+      const { status } = await this.#post("submit", { grant: next.grant });
+      if (![204, 401, 409].includes(status)) return;
+      if (this.#consent() !== consent) return;
+      const unused = grants.filter((item) => item !== next);
+      this.#save({ ...this.#load(), grants: unused });
     }
   }
 
@@ -176,12 +167,14 @@ export class AnalyticsClient<const P extends Plan> {
   async #solveChallenge(cData: string) {
     const page = globalThis as { turnstile?: Turnstile };
     const box = document.createElement("div");
+    // Out of the page's layout, so it cannot move anything.
+    box.style.position = "fixed";
     let widget: string | null | undefined;
-    let timer;
     try {
       return await new Promise<string>((resolve, reject) => {
         this.#stopChallenge = () => reject("opted out");
-        timer = setTimeout(reject, timeout, "Turnstile did not answer");
+        AbortSignal.timeout(timeout).onabort = () =>
+          reject("Turnstile did not answer");
         const render = () => {
           // The script can finish loading after the challenge was stopped.
           if (!box.isConnected) return;
@@ -191,21 +184,18 @@ export class AnalyticsClient<const P extends Plan> {
             retry: "never",
             callback: resolve,
             "error-callback": reject,
-            "timeout-callback": reject,
           });
         };
         document.body.appendChild(box);
         if (page.turnstile) return render();
         const script = document.createElement("script");
-        script.src = turnstileScript;
+        script.src =
+          "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
         script.onerror = reject;
-        new Promise((loaded) => (script.onload = loaded))
-          .then(render)
-          .catch(reject);
+        script.onload = () => Promise.resolve().then(render).catch(reject);
         box.appendChild(script);
       });
     } finally {
-      clearTimeout(timer);
       if (widget) page.turnstile?.remove(widget);
       box.remove();
     }
