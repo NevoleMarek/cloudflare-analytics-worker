@@ -16,8 +16,8 @@ enum Enrollment: Codable, Equatable {
     case fresh
     // A crash after reserving the only key must never cause another attestation.
     case reserved
-    case retryApple(key: String, challenge: String, ids: [String], until: Date)
-    case recovering(Data, until: Date)
+    case retryApple(key: String, challenge: String, ids: [String])
+    case recovering(Data)
     case ready
     case closed
 }
@@ -27,7 +27,7 @@ struct Installation: Codable, Equatable {
     let retentionVersion: Int?
     let endpoint: URL
     let original: Date
-    // A second revocation signal if the separate choice file could not be updated.
+    // A second revocation signal if the separate choice file could not be deleted.
     var optedInAt: Date?
     var consent: Consent? { optedInAt.map { Consent(original: original, current: $0) } }
     let week: String
@@ -44,9 +44,6 @@ struct Installation: Codable, Equatable {
     var spent: Set<String> = []
 
     init<Event: AnalyticsEvent>(_ type: Event.Type, endpoint: URL, version: String, now: Date) throws {
-        guard version.wholeMatch(of: #/[0-9]{1,5}(\.[0-9]{1,5}){2}/#) != nil else {
-            throw ClientError.invalidVersion
-        }
         retentionVersion = 1
         self.endpoint = endpoint
         original = now
@@ -104,11 +101,6 @@ struct Installation: Codable, Equatable {
 
     mutating func prune(now: Date) {
         guard retentionVersion == 1, now < expires else { return close() }
-        switch enrollment {
-        case .recovering(_, let until), .retryApple(_, _, _, let until):
-            if max(now, pending[participation]?.next ?? now) >= until { close() }
-        default: break
-        }
         for (key, retry) in pending {
             guard let end = retry.deliveryDeadline, max(now, retry.next) < min(expires, end) else {
                 finish(key, accepted: false)
