@@ -13,7 +13,7 @@ import {
   submission,
 } from "./plan-schema";
 import type { Authenticator, Registry } from "./plan-registry";
-import { eligible, grantExpiry } from "./schema";
+import { dayMs, eligible, grantExpiry } from "./schema";
 
 interface Session {
   db: D1Database;
@@ -63,7 +63,8 @@ export async function challenge(c: Context, input: unknown, session: Session) {
       idsDigest: hash(eventIds.join("\n")),
       aud: "event-enroll-v2",
       iat,
-      exp: iat + 300,
+      // Stay under 48 hours: Apple's certificate expires that long after attestation.
+      exp: iat + dayMs / 1000,
       jti: crypto.randomUUID(),
     },
     session,
