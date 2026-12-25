@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { D1Database } from "@cloudflare/workers-types";
-import { planRoutes } from "cloudflare-analytics-worker/server";
+import { appleVerifier, planRoutes } from "cloudflare-analytics-worker/server";
 import { Hono } from "hono";
+import recorded from "./attestation.json";
 import { local, startWorker } from "./local";
 
 const noDatabase = {} as D1Database;
@@ -121,4 +122,19 @@ test("planRoutes rejects a signing key that is not lowercase hexadecimal", () =>
       }),
     /Invalid secret/,
   );
+});
+
+test("A recorded production attestation is accepted only for its app and environment, until its certificate expires", () => {
+  const app = {
+    teamIdentifier: "V8H6LQ9448",
+    bundleIdentifier: "io.uebelacker.AppAttestExample",
+  };
+  const expiry = Date.UTC(2024, 11, 21, 12, 42, 56);
+  const accepts = (identity = app, environment = "production", now = expiry) =>
+    appleVerifier(identity).enroll(recorded, environment, now) !== null;
+  assert.equal(accepts(), true);
+  assert.equal(accepts(app, "production", expiry + 1), false, "expired");
+  assert.equal(accepts(app, "development"), false, "other environment");
+  const other = { ...app, bundleIdentifier: "invalid.example" };
+  assert.equal(accepts(other), false, "other app");
 });
