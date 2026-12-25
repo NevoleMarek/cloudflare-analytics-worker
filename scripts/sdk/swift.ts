@@ -94,7 +94,7 @@ export function renderSwift(plan: Plan) {
     "eventKey",
     ...events.map(({ name }) => name),
   ]);
-  return `public enum ${plan.clientName}Event: AnalyticsEvent {
+  return `public enum ${plan.clientName}Event: WorkerAnalytics.AnalyticsEvent {
     public static let appID = "${plan.app}"
     public static let planVersion = ${plan.planVersion}
     public static let planDigest = "${plan.planDigest}"

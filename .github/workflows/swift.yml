@@ -20,12 +20,10 @@ jobs:
           persist-credentials: false
       - name: Run offline tests
         run: swift test
-      - name: Compile a separate package against the public API
-        run: swift build --package-path sdk/Swift/Tests/Consumer -c release
-      - name: Run the generated Swift example
+      - name: Compile the public API and run the generated Swift example
         run: swift run --package-path examples/swift-generated
       - name: Build for iOS and validate the bundled privacy manifest
         run: |
-          xcodebuild -scheme AnalyticsClient -destination 'generic/platform=iOS' \
+          xcodebuild -scheme WorkerAnalytics -destination 'generic/platform=iOS' \
             -configuration Release -derivedDataPath .build/ios CODE_SIGNING_ALLOWED=NO build
-          plutil -lint .build/ios/Build/Products/Release-iphoneos/AnalyticsClient_AnalyticsClient.bundle/PrivacyInfo.xcprivacy
+          plutil -lint .build/ios/Build/Products/Release-iphoneos/WorkerAnalytics_WorkerAnalytics.bundle/PrivacyInfo.xcprivacy

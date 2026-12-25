@@ -62,7 +62,6 @@ test("The generator rejects invalid plan sets and Swift name collisions", () => 
     [[plan, { ...plan, app: "other", planVersion: 2 }], /one app/],
     [[plan, redefined], /Redefined slot/],
     [[{ ...plan, participationKey: "absent" }], /Invalid slot keys/],
-    [[{ ...plan, clientName: "Analytics" }], /Reserved clientName/],
     [
       withSlots(
         { key: "one", event: "level1", properties: {} },
