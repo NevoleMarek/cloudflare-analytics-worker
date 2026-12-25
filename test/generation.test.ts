@@ -14,7 +14,10 @@ import {
 import { banner, render } from "cloudflare-analytics-worker/render";
 import { parsePlan } from "cloudflare-analytics-worker/server";
 import plan from "../examples/plan.json";
-import { demoPlan } from "../examples/events";
+import { type DemoEvent, demoPlan } from "../examples/events";
+
+// Type-checked by `bun run build`.
+({ event: "saved", properties: { kind: "note" } }) satisfies DemoEvent;
 
 test("Both clients use the newest plan and match the registered digest regardless of discovery order", () => {
   const latest = { ...plan, planVersion: 2, slots: [plan.slots[0]] };
