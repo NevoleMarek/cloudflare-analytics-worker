@@ -4,7 +4,7 @@ Start with an [installed deployment checkout](deploy.md#try-a-local-checkout-ins
 
 1. Copy the [example plan](../examples/plan.json) into your deployment repository under `plans/`. Choose a stable app name and Swift client name. Give every allowed event and property combination its own key. Set `participationKey` to one of these keys. See [plan validation](../src/plan.ts).
 2. In [src/plans.ts](../src/plans.ts), change the import path from `../examples/plan.json` to your file, for example `../plans/v1.json`. Keep the synthetic examples intact for tests.
-3. Generate definitions into your app target, outside the SDK. Pass all supported versions. The newest version per app determines the generated code. Either output flag can be omitted.
+3. Generate definitions into your app target, outside the SDK. Pass all supported versions of one app. The newest version determines the generated code. Either output flag can be omitted. Existing files are replaced only if they were generated.
 
 ```bash
 bun run generate --swift ../MyApp/Events.swift --typescript ../MyApp/events.ts plans/*.json

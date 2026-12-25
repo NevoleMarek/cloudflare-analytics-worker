@@ -1,53 +1,20 @@
-import { type Plan, parsePlan } from "../../src/plan";
+import type { Plan } from "../../src/plan";
+import { registerPlans } from "../../src/plan-registry";
 import { renderSwift } from "./swift";
 
-const banner = "// Generated from an event plan. Do not edit.";
+export const banner = "// Generated from an event plan. Do not edit.";
 
-function latestPlans(inputs: readonly unknown[]) {
-  const latest = new Map<string, Plan>();
-  const versions = new Set<string>();
-  for (const input of inputs) {
-    register(parsePlan(input));
-  }
-
-  function register(plan: Plan) {
-    const version = `${plan.app}@${plan.planVersion}`;
-    const previous = latest.get(plan.app);
-    if (
-      versions.has(version) ||
-      (previous && previous.clientName !== plan.clientName)
-    ) {
-      throw new Error(
-        `Duplicate version or inconsistent clientName for ${version}`,
-      );
-    }
-    versions.add(version);
-    if (!previous || previous.planVersion < plan.planVersion) {
-      latest.set(plan.app, plan);
-    }
-  }
-
-  return [...latest.values()].toSorted((left, right) =>
-    left.app < right.app ? -1 : 1,
+export function render(inputs: unknown[]) {
+  const [plan] = registerPlans(inputs).plans.toSorted(
+    (left, right) => right.planVersion - left.planVersion,
   );
-}
-
-export function render(inputs: readonly unknown[]) {
-  const plans = latestPlans(inputs);
-  const clients = new Set(plans.map((plan) => plan.clientName.toLowerCase()));
-  if (clients.size !== plans.length || clients.has("analytics")) {
-    throw new Error("Duplicate or reserved clientName");
+  if (plan.clientName.toLowerCase() === "analytics") {
+    throw new Error(`Reserved clientName ${plan.clientName}`);
   }
-
-  const swift = [
-    banner,
-    "import AnalyticsClient",
-    ...plans.map((plan) => renderSwift(plan)),
-  ].join("\n\n");
-  const source = [banner, ...plans.map((plan) => renderTypeScript(plan))].join(
-    "\n\n",
-  );
-  return { swift, typescript: source };
+  return {
+    swift: [banner, "import AnalyticsClient", renderSwift(plan)].join("\n\n"),
+    typescript: [banner, renderTypeScript(plan)].join("\n\n"),
+  };
 }
 
 function renderTypeScript({ clientName, ...plan }: Plan) {
@@ -60,7 +27,7 @@ function renderTypeScript({ clientName, ...plan }: Plan) {
       fields.length > 0
         ? `properties: { ${fields.join("; ")} }`
         : "properties?: never";
-    return `{ readonly event: "${event}"; readonly ${data} }`;
+    return `\n  | { readonly event: "${event}"; readonly ${data} }`;
   });
-  return `export const ${name}Plan = ${JSON.stringify(plan)} as const;\n\nexport type ${clientName}Event = ${variants.join(" | ")};`;
+  return `export const ${name}Plan = ${JSON.stringify(plan, null, 2)} as const;\n\nexport type ${clientName}Event =${variants.join("")};\n`;
 }

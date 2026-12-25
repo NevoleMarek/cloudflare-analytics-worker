@@ -1,19 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   existsSync,
-  symlinkSync,
-  linkSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import plan from "../examples/plan.json";
 import { demoPlan } from "../examples/events";
-import { render } from "../scripts/sdk/render";
+import { banner, render } from "../scripts/sdk/render";
 import { registerPlans } from "../src/plan-registry";
 
 test("Both clients use the newest plan and match the registered digest regardless of discovery order", () => {
@@ -28,25 +28,50 @@ test("Both clients use the newest plan and match the registered digest regardles
   }
 });
 
-test("The generator rejects duplicate versions, missing participation and Swift case collisions", () => {
-  assert.throws(() => render([plan, plan]), /Duplicate version/);
-  assert.throws(
-    () => render([{ ...plan, participationKey: "absent" }]),
-    /Invalid slot keys/,
-  );
-  assert.throws(
-    () =>
-      render([
-        {
-          ...plan,
-          slots: [
-            { key: "opened", event: "level1", properties: {} },
-            { key: "other", event: "level_1", properties: {} },
-          ],
-        },
-      ]),
-    /Swift identifier collision/,
-  );
+test("Swift cases escape reserved words and name booleans and numbers", () => {
+  const slots = [
+    { key: "repeated", event: "repeat", properties: {} },
+    { key: "mode_default", event: "mode", properties: { kind: "default" } },
+    { key: "sync_on", event: "sync", properties: { enabled: true } },
+    { key: "level_1", event: "level", properties: { value: 1 } },
+    { key: "level_21", event: "level", properties: { value: 21 } },
+  ];
+  const { swift } = render([{ ...plan, participationKey: "repeated", slots }]);
+  assert.match(swift, /^ +case `repeat`$/mu);
+  assert.match(swift, /^ +case `default` = "mode_default"$/mu);
+  assert.match(swift, /^ +case `true` = "sync_on"$/mu);
+  // Swift names cannot start with a digit.
+  assert.match(swift, /^ +case [a-z]\w* = "level_1"$/mu);
+  assert.match(swift, /^ +case [a-z]\w* = "level_21"$/mu);
+});
+
+test("The generator rejects invalid plan sets and Swift name collisions", () => {
+  const withSlots = (...slots: object[]) => [
+    { ...plan, slots: [plan.slots[0], ...slots] },
+  ];
+  const cases: [unknown[], RegExp][] = [
+    [[], /Expected distinct plan versions/],
+    [[plan, plan], /Expected distinct plan versions/],
+    [[{ ...plan, participationKey: "absent" }], /Invalid slot keys/],
+    [[{ ...plan, clientName: "ANALYTICS" }], /Reserved clientName/],
+    [
+      withSlots(
+        { key: "one", event: "level1", properties: {} },
+        { key: "other", event: "level_1", properties: {} },
+      ),
+      /Swift identifier collision/,
+    ],
+    [
+      withSlots(
+        { key: "one", event: "view", properties: { name: "level1" } },
+        { key: "other", event: "view", properties: { name: "level_1" } },
+      ),
+      /Swift identifier collision/,
+    ],
+  ];
+  for (const [plans, message] of cases) {
+    assert.throws(() => render(plans), message);
+  }
 });
 
 test("A deployment cannot redefine a slot key across versions", () => {
@@ -58,68 +83,41 @@ test("A deployment cannot redefine a slot key across versions", () => {
   assert.throws(() => registerPlans([plan, changed]), /Redefined slot/);
 });
 
-test("CLI check identifies stale consumer output without rewriting it", () => {
-  mkdirSync(".local", { recursive: true });
-  const path = mkdtempSync(".local/check-") + "/events.ts";
-  writeFileSync(path, "stale");
-  const result = spawnSync(
-    process.execPath,
-    [
-      "--import",
-      "tsx",
-      "scripts/sdk/generate.ts",
-      "--check",
-      "--typescript",
-      path,
-      "examples/plan.json",
-    ],
-    { encoding: "utf8" },
-  );
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /events.ts is outdated/);
-  assert.equal(readFileSync(path, "utf8"), "stale");
-});
-
-test("CLI rejects filesystem aliases before replacing any plan or output", () => {
-  mkdirSync(".local", { recursive: true });
-  const dir = mkdtempSync(".local/alias-");
+test("The CLI replaces generated files but never a plan, and check changes nothing", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "events-"));
+  t.after(() => rmSync(dir, { recursive: true }));
   const input = join(dir, "plan.json");
-  const swift = join(dir, "Events.swift");
-  const alias = join(dir, "alias");
+  const link = join(dir, "link.ts");
+  const swift = join(dir, "new", "Events.swift");
+  const typescript = join(dir, "events.ts");
   const original = JSON.stringify(plan);
   writeFileSync(input, original);
-  writeFileSync(swift, "previous");
-  symlinkSync("plan.json", alias);
-  const hard = join(dir, "linked");
-  linkSync(swift, hard);
-  symlinkSync(".", join(dir, "mirror"), "dir");
-  const fresh = join(dir, "new");
-  const outputs = [
-    [swift, alias],
-    [swift, hard],
-    [fresh, join(dir, "mirror", "new")],
-  ];
-  if (existsSync(join(dir, "PLAN.JSON")))
-    outputs.push([swift, join(dir, "PLAN.JSON")]);
-  for (const [first, output] of outputs) {
-    const result = spawnSync(
+  symlinkSync("plan.json", link);
+  const generate = (output: string, ...flags: string[]) =>
+    spawnSync(
       process.execPath,
       [
-        "--import",
-        "tsx",
-        "scripts/sdk/generate.ts",
-        "--swift",
-        first,
-        "--typescript",
-        output,
-        input,
+        ...["--import", "tsx", "scripts/sdk/generate.ts", ...flags],
+        ...["--swift", swift, "--typescript", output, input],
       ],
       { encoding: "utf8" },
     );
-    assert.equal(result.status, 1, output);
-    assert.match(result.stderr, /distinct plan and output paths/);
-    assert.equal(readFileSync(input, "utf8"), original);
-    assert.equal(readFileSync(swift, "utf8"), "previous");
-    assert.equal(existsSync(fresh), false);
-  }
+
+  assert.match(generate(link).stderr, /link.ts is not a generated file/);
+  assert.equal(readFileSync(input, "utf8"), original);
+  assert.equal(existsSync(swift), false);
+
+  const stale = `${banner}\nstale`;
+  writeFileSync(typescript, stale);
+  const result = generate(typescript);
+  assert.equal(result.status, 0, result.stderr);
+  const expected = render([plan]);
+  assert.equal(readFileSync(swift, "utf8"), expected.swift);
+  assert.equal(readFileSync(typescript, "utf8"), expected.typescript);
+
+  writeFileSync(typescript, stale);
+  const check = generate(typescript, "--check");
+  assert.equal(check.status, 1);
+  assert.match(check.stderr, /events.ts is outdated/);
+  assert.equal(readFileSync(typescript, "utf8"), stale);
 });
