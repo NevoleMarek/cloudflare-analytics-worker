@@ -9,7 +9,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && tsc -p sdk/TypeScript",
     "test": "node --run check:generated && tsx --test test/*.test.ts",
     "demo": "tsx --test test/api.test.ts",
     "generate": "tsx scripts/sdk/generate.ts",
@@ -50,6 +50,7 @@
     "wrangler": "^4.176.2"
   },
   "exports": {
+    "./client": "./sdk/TypeScript/client.ts",
     "./server": "./src/server.ts",
     "./render": "./scripts/sdk/render.ts"
   }

@@ -14,6 +14,8 @@ try await client.record(.saved(.note)) // After a note is saved
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/NevoleMarek/cloudflare-analytics-worker)
 
+For websites, use the [browser client](docs/web.md).
+
 From a [configured checkout](docs/deploy.md), install dependencies and deploy.
 
 ```bash

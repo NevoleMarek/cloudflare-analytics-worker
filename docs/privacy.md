@@ -12,3 +12,7 @@ The [privacy manifest](../sdk/Swift/Sources/WorkerAnalytics/PrivacyInfo.xcprivac
 - At the deadline the client stops starting requests for that event. Deadlines use the device clock. Clock changes can affect when the client detects expiry. Reading consent and suspending do not write to storage. For active installations, the client cleans up expired reports on the next resume, opt-in, record or flush, even if distribution verification fails. Event times and delivery deadlines stay off the wire.
 - Withdrawal deletes the saved choice, then tries to clear the queue. If clearing fails, the reports stay on the device unsent until `disable()` or an `enable()` that passes distribution verification retires them.
 - Requests use a fixed `User-Agent` and `Accept-Language` that reveal nothing about the user, app version or device.
+
+## Websites
+
+The [browser client](web.md) stores, sends and loads nothing before opt-in. It then keeps the opt-in time, waiting event keys and unused grants in `localStorage`. Until enrollment succeeds it runs an invisible Turnstile check, which shows Cloudflare the visitor's IP address, TLS fingerprint, browser user agent and your site's origin. You must link [Cloudflare's Turnstile privacy addendum](https://www.cloudflare.com/turnstile-privacy-policy/). Enrollment sends all random event IDs together, and each submission uses one grant. Opting out erases the stored data and stops a running check in every open tab. Requests already sent cannot be recalled.
