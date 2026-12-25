@@ -11,19 +11,18 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { banner, render } from "cloudflare-analytics-worker/render";
+import { parsePlan } from "cloudflare-analytics-worker/server";
 import plan from "../examples/plan.json";
 import { demoPlan } from "../examples/events";
-import { banner, render } from "../scripts/sdk/render";
-import { registerPlans } from "../src/plan-registry";
 
 test("Both clients use the newest plan and match the registered digest regardless of discovery order", () => {
   const latest = { ...plan, planVersion: 2, slots: [plan.slots[0]] };
-  const { plans } = registerPlans([plan, latest]);
-  assert.equal(plans[0].planDigest, demoPlan.planDigest);
+  assert.equal(parsePlan(plan).planDigest, demoPlan.planDigest);
   const generated = render([latest, plan]);
   assert.deepEqual(generated, render([plan, latest]));
   for (const source of Object.values(generated)) {
-    assert.ok(source.includes(plans[1].planDigest));
+    assert.ok(source.includes(parsePlan(latest).planDigest));
     assert.ok(!source.includes("saved_note"));
   }
 });

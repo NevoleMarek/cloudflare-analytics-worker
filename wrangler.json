@@ -3,7 +3,6 @@
   "name": "cloudflare-analytics-worker",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  "compatibility_flags": ["nodejs_compat"],
   "vars": { "APPLE_TEAM_ID": "", "APPLE_BUNDLE_ID": "" },
   "d1_databases": [
     {
