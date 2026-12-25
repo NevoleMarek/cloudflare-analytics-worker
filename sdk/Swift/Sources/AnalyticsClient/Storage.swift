@@ -1,13 +1,9 @@
 import Foundation
 import os
 
-enum Choice: String, Codable {
-    case off, enabled, withdrawing
-}
-
 protocol Storage: Sendable {
-    func choice() throws -> Choice?
-    func setChoice(_ value: Choice) throws
+    func enabled() throws -> Bool
+    func setEnabled(_ value: Bool) throws
     func load() throws -> Installation?
     func save(_ value: Installation) throws
 }
@@ -29,10 +25,8 @@ struct DeviceStorage: Storage {
 
     private func write(_ value: some Encodable, to name: String) throws {
         var folder = directory
-        try FileManager.default.createDirectory(
-            at: folder, withIntermediateDirectories: true,
-            attributes: [.protectionKey: FileProtectionType.complete]
-        )
+        // No protection class here: it would also apply to a new Application Support folder.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var resources = URLResourceValues()
         resources.isExcludedFromBackup = true
         try folder.setResourceValues(resources)
@@ -41,8 +35,17 @@ struct DeviceStorage: Storage {
         )
     }
 
-    func choice() throws -> Choice? { try read("consent") }
-    func setChoice(_ value: Choice) throws { try write(value, to: "consent") }
+    // Earlier versions also wrote "off" and "withdrawing".
+    func enabled() throws -> Bool { try read("consent") == "enabled" }
+
+    func setEnabled(_ value: Bool) throws {
+        if value { return try write("enabled", to: "consent") }
+        do {
+            // Deleting also works on a full disk.
+            try FileManager.default.removeItem(at: directory.appending(path: "consent"))
+        } catch CocoaError.fileNoSuchFile {}
+    }
+
     func load() throws -> Installation? { try read("installation") }
     func save(_ value: Installation) throws { try write(value, to: "installation") }
 }

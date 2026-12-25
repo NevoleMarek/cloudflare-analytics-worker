@@ -88,6 +88,9 @@ struct NativeTransport: Transport {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // The defaults reveal the app, its version, the system version and the user's languages.
+        request.setValue("AnalyticsClient", forHTTPHeaderField: "User-Agent")
+        request.setValue("*", forHTTPHeaderField: "Accept-Language")
         request.httpBody = body
         let (bytes, result) = try await session.bytes(for: request, delegate: BlockRedirects())
         guard let http = result as? HTTPURLResponse else { throw URLError(.badServerResponse) }
