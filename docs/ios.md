@@ -39,7 +39,7 @@ Serialize changes to the user's choice and handle persistence errors before show
 
 - Failed opt-in verification saves no choice and queues nothing. Show the failure. After `ClientError.distributionUnverified` the user can try again. `ClientError.unsupported` means this device or build cannot collect.
 - On resume, StoreKit errors trigger foreground retries and existing reports stay queued. While restored-user verification is pending or unavailable, recording throws `ClientError.distributionUnverified`, or `ClientError.unsupported` on an unsupported device or build. Discard that occurrence.
-- An installation stops collecting for good about one year after its first opt-in. `consent` returns nil when permanently closed or expired. Treat nil as disabled, check again on resume, and keep withdrawal available. A new opt-in after closure or expiry throws `ClientError.collectionUnavailable` on a verified build. Successful opt-in does not guarantee delivery.
+- An installation stops collecting for good about one year after its first opt-in. `consent` returns nil when permanently closed or expired. Treat nil as disabled, check again on resume, and keep withdrawal available. A new opt-in after closure or expiry throws `ClientError.collectionUnavailable`, or a verification error if that check fails first. Successful opt-in does not guarantee delivery.
 - Terminating the app or locking the device during App Attest key generation or attestation can permanently close enrollment. The client never generates a replacement key.
 
 ## Check before release

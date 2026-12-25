@@ -96,8 +96,8 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
             state = restored
         }
         guard state != nil || optIn else { return }
-        let existing = try pruneExisting(now: now())
-        if optIn && existing?.enrollment == .closed { throw ClientError.collectionUnavailable }
+        let active = try pruneActive(now: now())
+        if optIn && active?.enrollment == .closed { throw ClientError.collectionUnavailable }
         foreground = true
         try await prepare(alreadyReached: alreadyReached)
         if optIn { try requireEligible() }
@@ -121,24 +121,19 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         return value
     }
 
-    private func pruneExisting(now: Date) throws -> Installation? {
-        if let value = try pruneActive(now: now) { return value }
-        // Only explicit opt-in can inspect a withdrawn or orphaned installation.
-        guard let stored = try storage.load() else { return nil }
-        guard stored.endpoint == transport.endpoint else { throw ClientError.changedEndpoint }
-        var value = stored
-        value.withdraw(now: now)
-        if value != stored { try storage.save(value) }
-        return value
-    }
-
     private func persistOptIn(alreadyReached: [Event]) throws {
         let instant = now()
         var value =
-            try pruneExisting(now: instant)
+            try storage.load()
             ?? Installation(
                 Event.self, endpoint: transport.endpoint, version: device.version, now: instant)
-        guard value.enrollment != .closed else { throw ClientError.collectionUnavailable }
+        guard value.endpoint == transport.endpoint else { throw ClientError.changedEndpoint }
+        // Retire whatever a withdrawal or interrupted opt-in left behind.
+        value.withdraw(now: instant)
+        guard value.enrollment != .closed else {
+            try storage.save(value)
+            throw ClientError.collectionUnavailable
+        }
         value.optedInAt = instant
         value.enqueue(value.participation, now: instant)
         for event in alreadyReached { value.enqueue(event.eventKey, now: instant) }
@@ -248,7 +243,6 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
 
     private func start() {
         guard foreground, worker == nil, state != nil else { return }
-        timer?.cancel()
         worker = Task {
             defer { if !Task.isCancelled { worker = nil } }
             try await drain()
@@ -310,8 +304,7 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         let response = try await post(.challenge, JSONEncoder().encode(request))
         guard var value = try pruneActive(now: now()), value.enrollment == .fresh else { return }
         guard response.status == 200,
-            let token = try? JSONDecoder().decode(ChallengeResponse.self, from: response.body).challenge,
-            token.isToken
+            let token = try? JSONDecoder().decode(ChallengeResponse.self, from: response.body).challenge
         else {
             // No key exists yet, so even a rejection is safe to retry.
             backOff(&value, key: value.participation, after: response)
@@ -348,7 +341,6 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         guard var value = try pruneActive(now: now()), value.enrollment == .reserved else { return }
         let request = Evidence(challenge: challenge, keyId: key, attestation: evidence, eventIds: ids)
         value.enrollment = .recovering(try JSONEncoder().encode(request))
-        value.pending[value.participation]?.next = .distantPast
         try save(value)
     }
 
@@ -358,12 +350,10 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         if response.retryable {
             backOff(&value, key: value.participation, after: response)
         } else if response.status == 200,
-            let grants = try? JSONDecoder().decode(Grants.self, from: response.body),
-            let tokens = grants.validated(for: value)
+            let grants = try? JSONDecoder().decode(Grants.self, from: response.body).grants
         {
             value.enrollment = .ready
-            value.grants = tokens
-            value.pending[value.participation]?.next = .distantPast
+            value.grants = Dictionary(grants.map { ($0.key, $0.grant) }) { first, _ in first }
         } else {
             value.close()
         }

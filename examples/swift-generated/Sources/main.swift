@@ -11,6 +11,7 @@ func useClient(workerURL: URL) async throws {
     try await client.resume()
     do {
         try await client.enable()
+        // Alternative to the call above when the user has already reached events.
         try await client.enable(alreadyReached: [.saved(.note)])
     } catch ClientError.distributionUnverified {
         print("Try again later")
