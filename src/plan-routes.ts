@@ -34,7 +34,7 @@ export function planRoutes(
     apps: ReadonlyArray<{
       registry: Registry;
       verifier?: Authenticator;
-      web?: { origins: readonly string[]; limiter: RateLimit };
+      web?: { origins: string[]; limiter: RateLimit };
     }>;
     clock: () => number;
     token: string;
@@ -57,16 +57,15 @@ export function planRoutes(
       ratioReport(c, { db, registry }),
     );
     if (web) {
-      const { limiter, origins } = web;
       api.use(
         `${prefix}/web/*`,
-        cors({ origin: [...origins], maxAge: 86_400 }),
+        cors({ origin: web.origins, maxAge: 86_400 }),
         async (c, next) => {
-          if (!origins.includes(c.req.header("Origin") ?? "")) {
+          if (!web.origins.includes(c.req.header("Origin") ?? "")) {
             return c.body(null, 403);
           }
           const key = network(c.req.header("CF-Connecting-IP") ?? "unknown");
-          const { success } = await limiter.limit({ key });
+          const { success } = await web.limiter.limit({ key });
           return success ? next() : c.body(null, 429);
         },
       );

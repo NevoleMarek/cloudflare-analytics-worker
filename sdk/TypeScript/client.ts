@@ -29,7 +29,6 @@ export class AnalyticsClient<const P extends Plan> {
   readonly #plan: P;
   readonly #endpoint: string;
   readonly #optInKey: string;
-  readonly #recordedKey: string;
   #waiting = false;
 
   /** Sends events left from earlier visits. Does nothing without a stored opt-in. */
@@ -40,7 +39,6 @@ export class AnalyticsClient<const P extends Plan> {
       options.url,
     ).href;
     this.#optInKey = `analytics:${plan.app}`;
-    this.#recordedKey = `${this.#optInKey}:recorded`;
     // After an opt-out in another tab, erase any late write from this one.
     globalThis.window?.addEventListener("storage", () => {
       if (!this.enabled) this.disable();
@@ -54,33 +52,33 @@ export class AnalyticsClient<const P extends Plan> {
 
   /** Call only on an explicit opt-in. Throws if the browser cannot save the choice. */
   enable() {
-    if (!this.enabled) {
-      this.disable();
-      const { planVersion, planDigest, participationKey, slots } = this.#plan;
-      const keys = new Set([participationKey, ...slots.map(({ key }) => key)]);
-      const optIn: OptIn = {
-        cohort: { participationWeek: currentWeek(), planVersion, planDigest },
-        eventIds: [...keys].map((key) => [key, crypto.randomUUID()]),
-      };
-      localStorage.setItem(this.#optInKey, JSON.stringify(optIn));
-    }
+    if (this.enabled) return;
+    this.disable();
+    const { planVersion, planDigest, participationKey, slots } = this.#plan;
+    const keys = new Set([participationKey, ...slots.map(({ key }) => key)]);
+    const optIn: OptIn = {
+      cohort: { participationWeek: currentWeek(), planVersion, planDigest },
+      eventIds: [...keys].map((key) => [key, crypto.randomUUID()]),
+    };
+    localStorage.setItem(this.#optInKey, JSON.stringify(optIn));
     this.#deliver();
   }
 
   /** Erases everything stored, or throws. Requests already started cannot be recalled. */
   disable() {
     // The choice goes last, so other tabs hear of it once the events are gone.
-    localStorage.removeItem(this.#recordedKey);
+    for (const item of Object.keys(localStorage)) {
+      if (item.startsWith(`${this.#optInKey}:`)) localStorage.removeItem(item);
+    }
     localStorage.removeItem(this.#optInKey);
   }
 
   /** Counts an event once. Does nothing without a stored opt-in and never throws. */
   record(key: P["slots"][number]["key"]) {
-    const optIn = this.#optIn();
-    if (!optIn) return;
+    if (!this.enabled) return;
+    const item = `${this.#optInKey}:${key}`;
     try {
-      const recorded = this.#recorded(optIn);
-      if (!recorded.has(key)) this.#save(recorded.set(key, false));
+      if (!localStorage.getItem(item)) localStorage.setItem(item, "waiting");
     } catch (error) {
       console.debug("Analytics event not saved:", error);
     }
@@ -95,23 +93,6 @@ export class AnalyticsClient<const P extends Plan> {
     } catch {
       return null;
     }
-  }
-
-  // Each recorded event and whether it is finished. Opting in records participation.
-  #recorded({ eventIds }: OptIn) {
-    const recorded = new Map([[eventIds[0]![0], false]]);
-    try {
-      const saved = JSON.parse(localStorage.getItem(this.#recordedKey)!);
-      for (const [key, finished] of saved) recorded.set(key, finished);
-    } catch {
-      // Nothing saved yet, or damaged. Sending an event again keeps its ID.
-    }
-    return recorded;
-  }
-
-  // Another tab writing in the same instant can drop one update.
-  #save(recorded: Map<string, boolean>) {
-    localStorage.setItem(this.#recordedKey, JSON.stringify([...recorded]));
   }
 
   // One tab sends at a time. After a failure, the next event or visit tries again.
@@ -129,8 +110,12 @@ export class AnalyticsClient<const P extends Plan> {
   async #send() {
     const optIn = this.#optIn();
     if (!optIn) return;
+    const [participation, optInId] = optIn.eventIds[0]!;
     for (const [key, eventId] of optIn.eventIds) {
-      if (this.#recorded(optIn).get(key) !== false) continue;
+      const item = `${this.#optInKey}:${key}`;
+      const state = localStorage.getItem(item);
+      // Opting in records participation.
+      if (state === "sent" || (!state && key !== participation)) continue;
       const { status } = await fetch(this.#endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -141,11 +126,10 @@ export class AnalyticsClient<const P extends Plan> {
         signal: AbortSignal.timeout(30_000),
       });
       // After an opt-out, or a new opt-in with new IDs, this answer is obsolete.
-      if (this.#optIn()?.eventIds[0]![1] !== optIn.eventIds[0]![1]) return;
+      if (this.#optIn()?.eventIds[0]![1] !== optInId) return;
       if (status === 429) return;
       // Counted, or never countable. Anything else may not come from the Worker.
-      if (status === 204 || status === 422)
-        this.#save(this.#recorded(optIn).set(key, true));
+      if (status === 204 || status === 422) localStorage.setItem(item, "sent");
     }
   }
 }

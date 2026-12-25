@@ -6,19 +6,7 @@ The Swift client is optional. Native clients POST JSON to `/v1/apps/{app}/native
 
 ## Web ingestion
 
-Browsers on the [listed origins](deploy.md#accept-web-events) can POST JSON to `/v1/apps/{app}/web/events/v2`, one event per request:
-
-```json
-{
-  "participationWeek": "2026-W51",
-  "planVersion": 1,
-  "planDigest": "3c8865628e5c131c2a06527a99114b05b872671f57707a81a79fa80e11f672bb",
-  "key": "saved_note",
-  "eventId": "0b9f4c1e-5d0a-4c57-9a53-3f1f5c9e2d11"
-}
-```
-
-`participationWeek` is the UTC ISO week of the opt-in. `eventId` is a random UUIDv4: repeat it when you retry, and never share it between events. The Worker sets the app version to `0.0.0`.
+Browsers on the [listed origins](deploy.md#accept-web-events) can POST JSON to `/v1/apps/{app}/web/events/v2`, one event per request, with exactly these fields: `planVersion`, `planDigest`, the event's `key`, `participationWeek` (the UTC ISO week of the opt-in, such as `2026-W51`) and `eventId` (a random UUIDv4). Repeat the ID when you retry, and never share it between events. The Worker sets the app version to `0.0.0`.
 
 | HTTP status | Meaning                                                                       |
 | ----------- | ----------------------------------------------------------------------------- |

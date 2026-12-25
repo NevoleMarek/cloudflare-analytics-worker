@@ -13,13 +13,17 @@ Use the [Deploy to Cloudflare button](../README.md) or configure a checkout manu
 
 The web route returns HTTP 404 until you list your websites.
 
-1. Set `WEB_ORIGINS` in [wrangler.json](../wrangler.json) to their exact origins, separated by commas, for example `https://example.com,https://www.example.com`. Leave out paths and trailing slashes. An invalid entry returns HTTP 503 on every route.
+1. Set `WEB_ORIGINS` in [wrangler.json](../wrangler.json) to their exact origins, separated by commas, for example `https://example.com,https://www.example.com`. Leave out paths, trailing slashes and wildcards. An invalid entry or a missing `WEB_LIMITER` binding returns HTTP 503 on every route.
 2. Deploy the Worker with your [plan](events.md), then follow the [website setup](web.md).
 3. Without an iOS app, leave both `APPLE_TEAM_ID` and `APPLE_BUNDLE_ID` blank. The Worker accepts blank values only with `WEB_ORIGINS`, and its iOS routes return HTTP 404. Never blank them while an iOS app uses this Worker: installed apps retry, but drop events after 14 days and can close an unfinished opt-in for good after one.
 
-Origins starting with `http://`, such as `http://localhost:3000`, count as development. For a local Worker, set `WEB_ORIGINS` in `.dev.vars`.
+### Limit abuse and cost
 
-The `WEB_LIMITER` binding allows about 100 requests per minute from one IP address, or one /64 network for IPv6. Cloudflare counts [approximately and separately in each location](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/), and Workers in your account with the same `namespace_id` share the count. On a custom domain you can add a [WAF rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/) (the Free plan includes one).
+The `WEB_LIMITER` binding allows about 100 requests per minute from one IP address, or one /64 network for IPv6. Cloudflare counts [approximately and separately in each location](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/), and Workers in your account with the same `namespace_id` share the count. Refused requests still count as Worker requests.
+
+Web and iOS events share one database. On the Free plan, one address sending made-up events for a few hours can use up D1's [100,000 written rows per day](https://developers.cloudflare.com/d1/platform/pricing/), because each new event writes about four. All counting and reports, including iOS, then stop until 00:00 UTC.
+
+For a limit outside the Worker, put it on a custom domain and add a [WAF rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/). The Free plan includes one rule, which counts requests per IP address over 10 seconds.
 
 ## Try a local checkout instead
 

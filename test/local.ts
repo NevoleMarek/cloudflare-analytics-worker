@@ -29,7 +29,8 @@ export async function startWorker(
 }
 
 // Serves the routes in this process, with a test clock and a fake verifier.
-export function local(db: D1Database) {
+// Without a database, a request that reaches it gets HTTP 500.
+export function local(db = {} as D1Database) {
   const api = new Hono();
   api.onError(handleError);
   const registry = registerPlans([

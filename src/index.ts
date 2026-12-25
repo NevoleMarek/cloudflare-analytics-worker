@@ -13,7 +13,7 @@ import { dayMs } from "./schema";
 const credential = z.string().regex(/^[a-f0-9]{64}$/u);
 const origin = z
   .string()
-  .refine((x) => /^https?:/u.test(x) && URL.parse(x)?.origin === x);
+  .refine((x) => /^https?:[^*]+$/u.test(x) && URL.parse(x)?.origin === x);
 const configuration = z
   .object({
     APPLE_TEAM_ID: z.string().regex(/^(?:[A-Z0-9]{10})?$/u),
