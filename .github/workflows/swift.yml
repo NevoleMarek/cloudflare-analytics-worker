@@ -21,6 +21,8 @@ jobs:
         run: swift test
       - name: Compile a separate package against the public API
         run: swift build --package-path sdk/Swift/Tests/Consumer -c release
+      - name: Run the generated Swift example
+        run: swift run --package-path examples/swift-generated
       - name: Build for iOS and validate the bundled privacy manifest
         run: |
           xcodebuild -scheme AnalyticsClient -destination 'generic/platform=iOS' \
