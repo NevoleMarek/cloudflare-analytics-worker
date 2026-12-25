@@ -26,7 +26,6 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
 
     private var distribution = Distribution.unchecked(Retry())
     private var foreground = false
-    private var withdrawalRequested = false
 
     /// Effective consent. A permanently closed or expired installation cannot collect.
     public var consent: Consent? {
@@ -37,6 +36,10 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
     }
 
     public init(baseURL: URL) throws {
+        try self.init(baseURL: baseURL, device: AppStoreDevice())
+    }
+
+    init(baseURL: URL, device: any Device, protocolClasses: [AnyClass]? = nil) throws {
         func validKey(_ key: String) -> Bool {
             key.utf8.count <= 48 && key.wholeMatch(of: #/[a-z][a-z0-9]*(?:_[a-z0-9]+)*/#) != nil
         }
@@ -47,9 +50,13 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
             Event.orderedKeys.contains(Event.participationKey),
             Event.orderedKeys.allSatisfy(validKey)
         else { throw ClientError.invalidPlan }
+        guard device.version.wholeMatch(of: #/[0-9]{1,5}(\.[0-9]{1,5}){2}/#) != nil else {
+            throw ClientError.invalidVersion
+        }
         self.init(
-            storage: DeviceStorage(app: Event.appID), device: AppStoreDevice(),
-            transport: try NativeTransport(app: Event.appID, baseURL: baseURL), lease: try Lease(Event.appID))
+            storage: DeviceStorage(app: Event.appID), device: device,
+            transport: try NativeTransport(app: Event.appID, baseURL: baseURL, protocolClasses: protocolClasses),
+            lease: try Lease(Event.appID))
     }
 
     init(
@@ -81,18 +88,11 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
     }
 
     private func activate(optIn: Bool, alreadyReached: [Event] = []) async throws {
-        if withdrawalRequested { try disable() }
-        if state == nil {
-            let choice = try storage.choice()
-            if choice == .withdrawing { try clearPending() }
-            if choice == .enabled {
-                guard let restored = try storage.load() else { throw ClientError.missingInstallation }
-                if restored.optedInAt != nil {
-                    guard restored.endpoint == transport.endpoint else { throw ClientError.changedEndpoint }
-                    state = restored
-                } else {
-                    try storage.setChoice(.off)
-                }
+        if state == nil, try storage.enabled() {
+            guard let restored = try storage.load() else { throw ClientError.missingInstallation }
+            if restored.optedInAt != nil {
+                guard restored.endpoint == transport.endpoint else { throw ClientError.changedEndpoint }
+                state = restored
             }
         }
         guard state != nil || optIn else { return }
@@ -114,6 +114,7 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
     private func pruneActive(now: Date) throws -> Installation? {
         guard var value = state else { return nil }
         value.prune(now: now)
+        // Only the worker that reserved the installation can complete attestation.
         if value.enrollment == .reserved && worker == nil { value.close() }
         try save(value)
         return value
@@ -144,35 +145,29 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         guard value.enrollment != .closed else { throw ClientError.collectionUnavailable }
         try storage.save(value)
         do {
-            try storage.setChoice(.enabled)
+            try storage.setEnabled(true)
         } catch {
             // Retire the durable queue even if the choice file remains unwritable.
-            value.withdraw(now: instant)
-            try storage.save(value)
+            try? disable()
             throw error
         }
         state = value
     }
 
-    /// Cancel pending work before persisting revocation. If persistence fails, retry before resuming.
+    /// Durable once this returns. If it throws, the choice could not be deleted; call it again.
     public func disable() throws {
-        suspend()
+        // Without state, suspending also cancels attestation.
         state = nil
+        suspend()
         distribution = .unchecked(Retry())
-        withdrawalRequested = true
-        // A failed opt-in can leave a queue even when the choice is still off.
-        // Revoke in the installation even if writing the marker fails.
-        try? storage.setChoice(.withdrawing)
-        try clearPending()
-        withdrawalRequested = false
-    }
-
-    private func clearPending() throws {
-        if var value = try storage.load() {
-            value.withdraw(now: now())
-            try storage.save(value)
+        // Best effort, and a second revocation signal if the deletion fails.
+        defer {
+            if var value = try? storage.load() {
+                value.withdraw(now: now())
+                try? storage.save(value)
+            }
         }
-        try storage.setChoice(.off)
+        try storage.setEnabled(false)
     }
 
     public func suspend() {
@@ -182,6 +177,8 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
             distribution = .unchecked(Retry())
         }
         timer?.cancel()
+        // Interrupting key generation or attestation would lose the only key.
+        if state?.enrollment == .reserved { return }
         worker?.cancel()
         worker = nil
     }
@@ -252,8 +249,6 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
 
     private func start() throws {
         guard foreground, worker == nil, state != nil else { return }
-        // Only the worker that reserved the installation can complete attestation.
-        if case .reserved = state?.enrollment { return try abandon() }
         timer?.cancel()
         worker = Task {
             defer { if !Task.isCancelled { worker = nil } }
@@ -272,7 +267,7 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         while true {
             try Task.checkCancellation()
             let instant = now()
-            guard var current = try pruneActive(now: instant) else { return }
+            guard foreground, var current = try pruneActive(now: instant) else { return }
             guard let (key, date) = current.next else { return }
             guard let start = current.optedInAt, instant >= start else { return }
             if date > instant {
@@ -283,23 +278,19 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
             case .closed, .reserved: return
             case .fresh:
                 try await challenge(current)
-            case .retryApple(let key, let challenge, let ids, let until):
+            case .retryApple(let key, let challenge, let ids):
                 current.enrollment = .reserved
                 try save(current)
-                try await attest(key, challenge: challenge, ids: ids, until: until)
-            case .recovering(let body, let until):
-                try await enroll(body, until: until)
+                try await attest(key, challenge: challenge, ids: ids)
+            case .recovering(let body):
+                try await enroll(body)
             case .ready:
                 try await submit(key, in: current)
             }
         }
     }
 
-    private func post(_ route: Route, _ data: Data, for key: String) async throws -> Response {
-        try Task.checkCancellation()
-        guard let deadline = state?.pending[key]?.deliveryDeadline, now() < deadline else {
-            return Response(status: 410)
-        }
+    private func post(_ route: Route, _ data: Data) async throws -> Response {
         let response: Response
         do {
             response = try await transport.post(route, body: data)
@@ -322,33 +313,27 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
 
     private func challenge(_ current: Installation) async throws {
         let request = Challenge(current)
-        guard let deadline = current.pending[current.participation]?.deliveryDeadline else { return try abandon() }
-        let until = min(deadline, now().addingTimeInterval(300))
         let body = try JSONEncoder().encode(request)
         guard body.count <= 8192 else { return try abandon() }
-        let response = try await post(.challenge, body, for: current.participation)
-        guard var value = state, value.enrollment == .fresh else { return }
-        if response.retryable {
-            backOff(&value, key: value.participation, after: response)
-            return try save(value)
-        }
+        let response = try await post(.challenge, body)
+        guard var value = try pruneActive(now: now()), value.enrollment == .fresh else { return }
         guard response.status == 200,
             let token = try? JSONDecoder().decode(ChallengeResponse.self, from: response.body).challenge,
-            token.isToken(maximum: 2048), now() < min(until, value.expires)
+            token.isToken(maximum: 2048)
         else {
-            value.close()
+            // No key exists yet, so even a rejection is safe to retry.
+            backOff(&value, key: value.participation, after: response)
             return try save(value)
         }
         value.enrollment = .reserved
         try save(value)
-        guard state?.enrollment == .reserved else { return }
         let key = try? await device.generateKey()
         try Task.checkCancellation()
-        guard state?.enrollment == .reserved else { return }
+        guard try pruneActive(now: now())?.enrollment == .reserved else { return }
         guard let key, key.utf8.count == 44, Data(base64Encoded: key)?.count == 32 else {
             return try abandon()
         }
-        try await attest(key, challenge: token, ids: request.eventIds, until: until)
+        try await attest(key, challenge: token, ids: request.eventIds)
     }
 
     private func abandon() throws {
@@ -357,9 +342,7 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         try save(value)
     }
 
-    private func attest(_ key: String, challenge: String, ids: [String], until: Date) async throws {
-        guard state?.enrollment == .reserved, let expires = state?.expires else { return }
-        guard now() < min(until, expires) else { return try abandon() }
+    private func attest(_ key: String, challenge: String, ids: [String]) async throws {
         let evidence: Data
         do {
             evidence = try await device.attest(key: key, challenge: challenge)
@@ -367,30 +350,26 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
             try Task.checkCancellation()
             guard var value = state, value.enrollment == .reserved else { return }
             guard (error as? DCError)?.code == .serverUnavailable else { return try abandon() }
-            value.enrollment = .retryApple(key: key, challenge: challenge, ids: ids, until: until)
+            value.enrollment = .retryApple(key: key, challenge: challenge, ids: ids)
             backOff(&value, key: value.participation, after: Response(status: 503))
             return try save(value)
         }
         try Task.checkCancellation()
-        guard var value = state, value.enrollment == .reserved else { return }
-        guard now() < min(until, expires), (1...18_432).contains(evidence.count) else { return try abandon() }
+        guard var value = try pruneActive(now: now()), value.enrollment == .reserved else { return }
+        guard (1...18_432).contains(evidence.count) else { return try abandon() }
         let request = Evidence(challenge: challenge, keyId: key, attestation: evidence, eventIds: ids)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
         let body = try encoder.encode(request)
         guard body.count <= 32_768 else { return try abandon() }
-        value.enrollment = .recovering(body, until: until)
+        value.enrollment = .recovering(body)
         value.pending[value.participation]?.next = .distantPast
         try save(value)
     }
 
-    private func enroll(_ body: Data, until: Date) async throws {
-        guard now() < until else { return try abandon() }
-        guard let participation = state?.participation else { return }
-        let response = try await post(.enroll, body, for: participation)
-        guard var value = state else { return }
-        value.prune(now: now())
-        guard case .recovering = value.enrollment else { return try save(value) }
+    private func enroll(_ body: Data) async throws {
+        let response = try await post(.enroll, body)
+        guard var value = try pruneActive(now: now()), case .recovering = value.enrollment else { return }
         if response.retryable {
             backOff(&value, key: value.participation, after: response)
         } else if response.status == 200,
@@ -412,7 +391,7 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         encoder.outputFormatting = .withoutEscapingSlashes
         let body = try encoder.encode(["grant": grant])
         guard body.count <= 4096 else { return try abandon() }
-        let response = try await post(.submit, body, for: key)
+        let response = try await post(.submit, body)
         guard var value = state, value.enrollment == .ready, value.pending[key] != nil else { return }
         if response.retryable {
             backOff(&value, key: key, after: response)

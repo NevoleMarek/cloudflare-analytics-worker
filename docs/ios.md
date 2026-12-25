@@ -13,7 +13,7 @@ The example prints `saved_note`. The [note handler](../examples/swift-generated/
 
 ## Connect your event plan
 
-In Xcode, add `https://github.com/NevoleMarek/cloudflare-analytics-worker.git` as a package dependency at a reviewed commit and link **AnalyticsClient** to your iOS 17+ app. No tagged release is required. You can also add a pinned local checkout as a package. Use Swift 6 and enable App Attest for production. Give your app a three-part numeric marketing version such as `1.2.3`.
+In Xcode, add `https://github.com/NevoleMarek/cloudflare-analytics-worker.git` as a package dependency at a reviewed commit and link **AnalyticsClient** to your iOS 17+ app. No tagged release is required. You can also add a pinned local checkout as a package. Use Swift 6 and enable App Attest for production. Give your app a three-part numeric marketing version such as `1.2.3`; otherwise creating the client throws `invalidVersion`.
 
 Add your [generated Swift file](events.md) to the **app target**. It must import `AnalyticsClient` and implement [AnalyticsEvent](../sdk/Swift/Sources/AnalyticsClient/AnalyticsEvent.swift). Match the app ID, version, digest, ordered event keys and participation key to your service.
 
@@ -32,14 +32,14 @@ Serialize changes to the user's choice and handle persistence errors before show
 | Explicit opt-in with known events | `try await client.enable(alreadyReached: [.saved(.note)])` queues the snapshot atomically with participation. Only the call starting a new opt-in supplies it. |
 | Event occurs | `try await client.record(.saved(.note))` queues and schedules delivery. Other events wait for participation's HTTP 204 acknowledgement. While off it does nothing. |
 | Await currently due work | `try await client.flush()` waits for currently due work. Backoff and consent still apply, with no acceptance guarantee. |
-| Background | `await client.suspend()` pauses delivery. |
-| Withdrawal | `try await client.disable()` works offline and on unsupported builds, cancels work and clears pending reports. It cannot recall requests already sent. Retry failed cleanup before resuming, including on the next launch. |
+| Background | `await client.suspend()` pauses delivery. App Attest work in progress may finish, but nothing is sent. |
+| Withdrawal | `try await client.disable()` works offline and on unsupported builds, cancels work and clears pending reports. It cannot recall requests already sent. If it throws, the choice may still be saved: call it again before resuming, including on the next launch. |
 
 ## Handle failures
 
 - Failed opt-in verification throws `ClientError.distributionUnverified` without saving a new choice or queuing participation. Show the failure. A thrown StoreKit error allows a fresh user-initiated retry. Unsupported-device and failed-production checks are remembered until withdrawal or client recreation.
 - On resume, StoreKit errors trigger foreground retries and existing reports stay queued. While restored-user verification is pending or unavailable, recording throws `ClientError.distributionUnverified`. Discard that occurrence.
 - `consent` returns nil when permanently closed or expired. Treat nil as disabled, check again on resume, and keep withdrawal available. A new opt-in after closure or expiry throws `ClientError.collectionUnavailable` on a verified build. Successful opt-in does not guarantee delivery.
-- Suspending or terminating during App Attest key generation or attestation can permanently close enrollment. The client never generates a replacement key.
+- Terminating the app or locking the device during App Attest key generation or attestation can permanently close enrollment. The client never generates a replacement key.
 
 Review [privacy and retention](privacy.md) before shipping.
