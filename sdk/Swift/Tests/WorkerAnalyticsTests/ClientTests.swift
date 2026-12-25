@@ -285,10 +285,27 @@ func terminalFailureBlocksTheRestOfTheInstallation(status: Int) async throws {
     #expect(await api.submissions == [#"{"grant":"A"}"#])
 }
 
-@Test(arguments: [Response(status: 401), Response(status: 200, body: Data("{}".utf8))])
-private func rejectedOrMalformedEnrollmentClosesWithoutAnotherKey(answer: Response) async throws {
+@Test func answersFromInFrontOfTheWorkerLoseNothing() async throws {
     let fixture = Fixture()
-    let api = Backend([challenge, answer])
+    let page = Response(status: 200, body: Data("<html>".utf8))
+    let blocked = Response(status: 403)
+    let missing = Response(status: 404)
+    let api = Backend([challenge, blocked, missing, page, grants, blocked, missing, page, accepted])
+    let client = fixture.client(api)
+    try await client.enable()
+    for _ in 0..<7 {
+        try await client.flush()
+        fixture.advance(1)
+    }
+    #expect(await api.keys == 1)
+    #expect(await api.submissions == Array(repeating: #"{"grant":"A"}"#, count: 4))
+    #expect(fixture.vault.stored?.spent == ["joined"])
+    #expect(await client.consent != nil)
+}
+
+@Test func rejectedEnrollmentClosesWithoutAnotherKey() async throws {
+    let fixture = Fixture()
+    let api = Backend([challenge, Response(status: 401)])
     let client = fixture.client(api)
     try await client.enable()
     try await client.flush()
