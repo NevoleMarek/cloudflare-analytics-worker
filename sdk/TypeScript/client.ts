@@ -42,6 +42,9 @@ export class AnalyticsClient<const P extends Plan> {
     globalThis.window?.addEventListener("storage", () => {
       if (!this.enabled) this.disable();
     });
+    // A client created in <head> has no page to run the challenge in yet.
+    if (globalThis.document?.body === null)
+      document.addEventListener("DOMContentLoaded", () => this.#deliver());
     this.#deliver();
   }
 
@@ -58,7 +61,7 @@ export class AnalyticsClient<const P extends Plan> {
     this.#deliver();
   }
 
-  /** Erases everything stored, or throws. Cannot recall requests already sent. */
+  /** Erases everything stored, or throws. Requests already started cannot be recalled. */
   disable() {
     // The choice goes last, so other tabs hear of it once the state is gone.
     localStorage.removeItem(this.#stateKey);
@@ -105,7 +108,7 @@ export class AnalyticsClient<const P extends Plan> {
 
   // One tab sends at a time. After a failure, the next event or visit tries again.
   #deliver() {
-    if (this.#waiting || !this.enabled) return;
+    if (this.#waiting || !this.enabled || !document.body) return;
     this.#waiting = true;
     navigator.locks
       ?.request(this.#consentKey, () => {
@@ -116,11 +119,6 @@ export class AnalyticsClient<const P extends Plan> {
   }
 
   async #send() {
-    // A client created in <head> has no page to run the challenge in yet.
-    if (document.readyState === "loading")
-      await new Promise((ready) =>
-        document.addEventListener("DOMContentLoaded", ready),
-      );
     const consent = this.#consent();
     if (consent === null) return;
     if (!this.#load().grants) {

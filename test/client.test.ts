@@ -67,7 +67,7 @@ function browser(t: TestContext, db: D1Database) {
 }
 
 const lost = () => assert.fail("reply lost");
-const unavailable = () => new Response(null, { status: 503 });
+const status = (status: number) => () => new Response(null, { status });
 
 test("Nothing happens before opt-in, then competing tabs and page loads retry each failed step and count each event once", async (t) => {
   const { db } = await startWorker(t);
@@ -85,8 +85,8 @@ test("Nothing happens before opt-in, then competing tabs and page loads retry ea
   assert.deepEqual(site.steps, ["challenge"]);
   for (const [failing, reply, expected] of [
     ["enroll", lost, ["challenge", "enroll", "challenge", "enroll"]],
-    ["submit", unavailable, ["challenge", "enroll", "submit", "submit"]],
-    ["none", lost, ["submit", "submit"]],
+    ["submit", status(503), ["challenge", "enroll", "submit", "submit"]],
+    ["submit", status(401), ["submit", "submit"]],
     ["none", lost, []],
   ] as const) {
     site.steps.length = 0;
@@ -129,8 +129,10 @@ test("Opting out in another tab during a challenge, enrollment or submission era
   }
 });
 
-test("Blocked storage keeps the client off and refuses an opt-in", (t) => {
+test("With storage blocked and no page, as on a server, the client stays off and refuses an opt-in", (t) => {
   const site = browser(t, {} as D1Database);
+  Reflect.deleteProperty(globalThis, "window");
+  Reflect.deleteProperty(globalThis, "document");
   Object.defineProperty(globalThis, "localStorage", {
     get() {
       throw new DOMException("blocked", "SecurityError");
