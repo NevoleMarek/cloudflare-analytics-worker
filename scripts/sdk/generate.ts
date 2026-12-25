@@ -14,7 +14,11 @@ const {
   },
   allowPositionals: true,
 });
-if (!positionals.length || swift === typescript) {
+if (
+  !positionals.length ||
+  (!swift && !typescript) ||
+  swift === typescript
+) {
   throw Error(
     "Usage: bun run generate [--check] [--swift Events.swift] [--typescript events.ts] plan.json ... (output paths must differ)",
   );
