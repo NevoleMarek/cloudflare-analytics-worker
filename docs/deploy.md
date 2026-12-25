@@ -11,14 +11,13 @@ Use the [Deploy to Cloudflare button](../README.md) or configure a checkout manu
 
 ## Try a local checkout instead
 
-Clone the [public repository](https://github.com/NevoleMarek/cloudflare-analytics-worker) and run these commands from its root. `bundle` performs a Worker dry run without deploying.
+Clone the [public repository](https://github.com/NevoleMarek/cloudflare-analytics-worker) and run these commands from its root.
 
 Use Bun 1.5.0 and Node.js 24. Bun installs the frozen dependencies and runs the scripts. The demo uses the Node test runner and runs offline after installation. No Apple account, device or Cloudflare credentials are needed.
 
 ```bash
 bun ci --ignore-scripts
 bun run demo
-bun run bundle
 ```
 
 The demo creates a temporary D1 database and counts three events from two synthetic batches. A third enrollment deliberately reuses event IDs with a different app version. Its conflicting submission is rejected. Look for `opened: 2`, `saved_note: 1` and a ratio of `0.5`. Retrying the first event leaves its count unchanged. Only the test harness accepts synthetic proof. This exercise cannot confirm successful Apple verification on a device.

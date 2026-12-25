@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { local } from "./local";
+import { local, startWorker } from "./local";
 
-test("Retries count once, conflicting grants cannot replace a receipt, and isolated reports show one save per two opens", async () => {
-  await using demo = await local(8920);
+test("Retries count once, conflicting grants cannot replace a receipt, and isolated reports show one save per two opens", async (t) => {
+  const { db } = await startWorker(t);
+  const demo = local(db);
   const { grants } = await demo.issue();
   const { grant } = grants[0];
   const responses = await Promise.all([
@@ -59,8 +60,9 @@ test("Retries count once, conflicting grants cannot replace a receipt, and isola
   );
 });
 
-test("Reports separate weeks, app versions and plan versions, and filters keep only matching rows", async () => {
-  await using demo = await local(8920);
+test("Reports separate weeks, app versions and plan versions, and filters keep only matching rows", async (t) => {
+  const { db } = await startWorker(t);
+  const demo = local(db);
   demo.clock.now = Date.UTC(2099, 0, 5);
   const [week1, week2] = ["2099-W01", "2099-W02"];
   const [first, second] = demo.registry.plans;

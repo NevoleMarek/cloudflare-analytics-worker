@@ -1,13 +1,10 @@
 {
   "compilerOptions": {
     "target": "ES2024",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "resolveJsonModule": true,
     "types": ["node", "@cloudflare/workers-types"],
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "scripts", "test", "examples/**/*.ts"]
+  "include": ["src", "scripts", "test"]
 }

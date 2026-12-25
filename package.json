@@ -9,11 +9,10 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc --noEmit",
-    "test": "node --run check:generated && node --run bundle && tsx --test test/*.test.ts",
+    "build": "tsc",
+    "test": "node --run check:generated && tsx --test test/*.test.ts",
     "demo": "tsx --test test/api.test.ts",
     "generate": "tsx scripts/sdk/generate.ts",
-    "bundle": "wrangler deploy --dry-run --outdir .local/dist",
     "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
     "check:generated": "tsx scripts/sdk/generate.ts --check --swift examples/swift-generated/Sources/Events.swift --typescript examples/events.ts examples/plan.json"
   },
@@ -46,7 +45,6 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
-    "miniflare": "^5.20261217.1",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "wrangler": "^4.176.2"
@@ -54,13 +52,5 @@
   "exports": {
     "./server": "./src/server.ts",
     "./render": "./scripts/sdk/render.ts"
-  },
-  "files": [
-    "src/*.ts",
-    "!src/index.ts",
-    "!src/plans.ts",
-    "scripts/sdk/render.ts",
-    "scripts/sdk/swift.ts",
-    "THIRD_PARTY_NOTICES.txt"
-  ]
+  }
 }
