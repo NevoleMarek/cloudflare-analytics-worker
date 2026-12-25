@@ -33,7 +33,10 @@ export async function local(port: number) {
     const binding = await migrate(mf);
     const api = new Hono();
     api.onError(handleError);
-    const registry = registerPlans([plan]);
+    const registry = registerPlans([
+      plan,
+      { ...plan, planVersion: 2, slots: [plan.slots[0]] },
+    ]);
     // Only this test harness accepts a synthetic attestation.
     const verifier = {
       enroll: ({ attestation }: { attestation: string }) =>
@@ -101,6 +104,7 @@ export async function local(port: number) {
       issue,
       proof,
       input,
+      registry,
       secret,
       binding,
       clock,

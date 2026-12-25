@@ -40,4 +40,4 @@ const registry = registerPlans([source]);
 const { swift, typescript } = render([source]);
 ```
 
-Run generation at build time. For request handling, follow [the Worker entry point](../src/index.ts) with your own registry. Validate both secrets and Apple identifiers. Mount `planRoutes` on Hono with your D1 binding, registry and `appleVerifier`. It throws if the signing key is not 64 lowercase hexadecimal characters. Apply [the schema](../migrations/0001_events.sql) and schedule receipt cleanup in your deployment.
+Run generation at build time. For request handling, follow [the Worker entry point](../src/index.ts) with your own registry. Validate both secrets and Apple identifiers. Mount `planRoutes` on Hono with your D1 binding, registry and `appleVerifier`. `planRoutes` throws if the signing key is not 64 lowercase hexadecimal characters. `planRoutes` owns `/v1/apps/{app}/`; other routes mounted there afterwards get `Cache-Control: no-store`, and those under `report/` need the report token. Apply [the schema](../migrations/0001_events.sql) and schedule receipt cleanup in your deployment.

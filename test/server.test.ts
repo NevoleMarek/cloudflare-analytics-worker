@@ -75,3 +75,16 @@ test("A separate Worker can challenge the plan generated for its own client", as
     await mf.dispose();
   }
 });
+
+test("planRoutes rejects a signing key that is not lowercase hexadecimal", () => {
+  assert.throws(
+    () =>
+      planRoutes(new Hono(), {} as D1Database, {
+        apps: [],
+        clock: Date.now,
+        token: randomBytes(32).toString("hex"),
+        secret: "A".repeat(64),
+      }),
+    /Invalid secret/,
+  );
+});

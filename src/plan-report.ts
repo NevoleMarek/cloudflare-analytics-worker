@@ -3,11 +3,15 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { type Plan, planVersion } from "./plan";
 import type { Registry } from "./plan-registry";
-import { filters } from "./schema";
+import { cohort } from "./schema";
 
-const query = filters.extend({
-  planVersion: z.coerce.number().pipe(planVersion).optional(),
-});
+const query = z
+  .strictObject(cohort)
+  .partial()
+  .extend({
+    environment: cohort.environment.default("production"),
+    planVersion: z.coerce.number().pipe(planVersion).optional(),
+  });
 const ratioQuery = query
   .extend({ numerator: z.string(), denominator: z.string() })
   .refine((input) => input.numerator !== input.denominator);
@@ -27,7 +31,7 @@ function selected(plans: Plan[], version?: number) {
     (plan) => version === undefined || plan.planVersion === version,
   );
 }
-async function counts(
+async function countRows(
   { db, registry }: Source,
   input: z.output<typeof query>,
   plans: Plan[],
@@ -71,7 +75,7 @@ export async function countReport(c: Context, source: Source) {
   if (!input) return c.body(null, 400);
   const plans = selected(source.registry.plans, input.planVersion);
   if (!plans.length) return c.body(null, 400);
-  return c.json({ rows: await counts(source, input, plans) });
+  return c.json({ rows: await countRows(source, input, plans) });
 }
 
 export async function ratioReport(c: Context, source: Source) {
@@ -85,7 +89,7 @@ export async function ratioReport(c: Context, source: Source) {
       ),
   );
   if (!plans.length) return c.body(null, 400);
-  const rows = await counts(source, input, plans);
+  const rows = await countRows(source, input, plans);
   return c.json({
     kind: "approximate_count_ratio",
     numerator,

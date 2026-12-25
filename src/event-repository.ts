@@ -15,7 +15,6 @@ export async function collectEvent(
   ];
   const digest = hash(JSON.stringify(grant));
   const attempt = crypto.randomUUID();
-  // Only the transaction inserting the receipt can select its own attempt.
   const [, stored] = await db.batch<{ digest: string }>([
     // Do not recreate a purged receipt if verification straddles the midnight sweep.
     db
@@ -36,6 +35,7 @@ export async function collectEvent(
         "SELECT digest FROM receipts WHERE app = ? AND environment = ? AND batchHash = ?",
       )
       .bind(...identity),
+    // Only the transaction inserting the receipt can select its own attempt.
     db
       .prepare(
         `INSERT INTO planTotals (app, environment, participationWeek, platform, appVersion, planVersion, key, count)

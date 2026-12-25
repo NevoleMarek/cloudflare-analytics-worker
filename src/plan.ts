@@ -33,7 +33,7 @@ function normalize({ key, event, properties }: z.output<typeof slot>) {
     event,
     properties: Object.fromEntries(
       Object.entries(properties).toSorted(([left], [right]) =>
-        left < right ? -1 : Number(left > right),
+        left < right ? -1 : 1,
       ),
     ),
   };
@@ -58,22 +58,17 @@ function validateVariants(slots: z.output<typeof slot>[]) {
 }
 
 export function parsePlan(input: unknown) {
-  const {
-    app,
-    clientName,
-    planVersion: version,
-    participationKey,
-    slots,
-  } = schema.parse(input);
-  const keys = new Set(slots.map((item) => item.key));
-  if (keys.size !== slots.length || !keys.has(participationKey)) {
-    throw new Error(`Invalid slot keys for ${app}`);
+  const { clientName, ...source } = schema.parse(input);
+  const keys = new Set(source.slots.map((item) => item.key));
+  if (keys.size !== source.slots.length || !keys.has(source.participationKey)) {
+    throw new Error(`Invalid slot keys for ${source.app}`);
   }
+  // The digest depends on this key order.
   const plan = {
-    app,
-    planVersion: version,
-    participationKey,
-    slots: slots.map((item) => normalize(item)),
+    app: source.app,
+    planVersion: source.planVersion,
+    participationKey: source.participationKey,
+    slots: source.slots.map(normalize),
   };
   validateVariants(plan.slots);
   return { ...plan, clientName, planDigest: hash(JSON.stringify(plan)) };

@@ -21,12 +21,6 @@ const participationWeek = z
 const environment = z.enum(["development", "production"]);
 const appVersion = z.string().regex(/^\d{1,5}(?:\.\d{1,5}){2}$/u);
 const platform = z.literal("ios");
-export const filters = z.strictObject({
-  environment: environment.default("production"),
-  participationWeek: participationWeek.optional(),
-  platform: platform.optional(),
-  appVersion: appVersion.optional(),
-});
 export function grantExpiry(week: string) {
   const end = new Date(startOfWeek(week) + weekMs);
   const month = end.getUTCMonth();
