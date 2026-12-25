@@ -347,13 +347,13 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
     private func enroll(_ body: Data) async throws {
         let response = try await post(.enroll, body)
         guard var value = try pruneActive(now: now()), case .recovering = value.enrollment else { return }
-        if response.retryable {
-            backOff(&value, key: value.participation, after: response)
-        } else if response.status == 200,
+        if response.status == 200,
             let grants = try? JSONDecoder().decode(Grants.self, from: response.body).grants
         {
             value.enrollment = .ready
             value.grants = Dictionary(grants.map { ($0.key, $0.grant) }) { first, _ in first }
+        } else if response.retryable {
+            backOff(&value, key: value.participation, after: response)
         } else {
             value.close()
         }

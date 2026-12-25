@@ -5,7 +5,8 @@ struct Response: Sendable {
     var body = Data()
     var retryAfter = 0
 
-    var retryable: Bool { status == 429 || (500...599).contains(status) }
+    // Only these are the Worker's verdict. Anything else, such as a Cloudflare limit page, can pass.
+    var retryable: Bool { ![204, 400, 401, 409].contains(status) }
 }
 
 enum Route: String { case challenge, enroll, submit }
