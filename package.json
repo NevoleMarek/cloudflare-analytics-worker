@@ -47,7 +47,6 @@
   "devDependencies": {
     "@types/node": "^24.19.5",
     "miniflare": "^5.20261217.1",
-    "prettier": "^3.10.3",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "wrangler": "^4.176.2"
