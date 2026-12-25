@@ -5,7 +5,11 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { Hono } from "hono";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { render } from "cloudflare-analytics-worker/render";
-import { createDb, parsePlan, planRoutes, registerPlans } from "cloudflare-analytics-worker/server";
+import {
+  parsePlan,
+  planRoutes,
+  registerPlans,
+} from "cloudflare-analytics-worker/server";
 
 test("A separate Worker can challenge the plan generated for its own client", async () => {
   const source = {
@@ -33,10 +37,10 @@ test("A separate Worker can challenge the plan generated for its own client", as
   try {
     const binding = await mf.getD1Database("DB", "library");
     const api = new Hono();
-    planRoutes(api, createDb(binding as unknown as D1Database), {
+    planRoutes(api, binding as unknown as D1Database, {
       apps: [
         {
-          registry: registerPlans([source], []),
+          registry: registerPlans([source]),
           verifier: { enroll: () => null },
         },
       ],
@@ -70,4 +74,17 @@ test("A separate Worker can challenge the plan generated for its own client", as
   } finally {
     await mf.dispose();
   }
+});
+
+test("planRoutes rejects a signing key that is not lowercase hexadecimal", () => {
+  assert.throws(
+    () =>
+      planRoutes(new Hono(), {} as D1Database, {
+        apps: [],
+        clock: Date.now,
+        token: randomBytes(32).toString("hex"),
+        secret: "A".repeat(64),
+      }),
+    /Invalid secret/,
+  );
 });

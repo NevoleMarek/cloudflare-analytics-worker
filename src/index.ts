@@ -5,10 +5,8 @@ import type {
 import { Hono } from "hono";
 import { z } from "zod";
 import { appleVerifier } from "./apple";
-import { createDb } from "./db";
 import { registry } from "./plans";
-import { planRoutes } from "./plan-routes";
-import { handleError } from "./request-event";
+import { handleError, planRoutes } from "./plan-routes";
 import { dayMs } from "./schema";
 
 const credential = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -27,22 +25,19 @@ type Bindings = { DB: D1Database } & Partial<z.input<typeof configuration>>;
 
 export default {
   fetch(request: Request, env: Bindings) {
-    const config = configuration.safeParse(env);
-    if (!env.DB || !config.success)
-      return new Response("Unconfigured", { status: 503 });
-    const { APPLE_TEAM_ID, APPLE_BUNDLE_ID, SIGNING_KEY, REPORT_TOKEN } =
-      config.data;
+    const { data } = configuration.safeParse(env);
+    if (!env.DB || !data) return new Response("Unconfigured", { status: 503 });
     const verifier = appleVerifier({
-      teamIdentifier: APPLE_TEAM_ID,
-      bundleIdentifier: APPLE_BUNDLE_ID,
+      teamIdentifier: data.APPLE_TEAM_ID,
+      bundleIdentifier: data.APPLE_BUNDLE_ID,
     });
     const api = new Hono();
     api.onError(handleError);
-    planRoutes(api, createDb(env.DB), {
+    planRoutes(api, env.DB, {
       apps: [{ registry, verifier }],
       clock: Date.now,
-      token: REPORT_TOKEN,
-      secret: SIGNING_KEY,
+      token: data.REPORT_TOKEN,
+      secret: data.SIGNING_KEY,
     });
     return api.fetch(request);
   },
