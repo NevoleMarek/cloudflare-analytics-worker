@@ -32,13 +32,12 @@ The optional `cloudflare-analytics-worker/server` and `cloudflare-analytics-work
 Use Node.js 24 and enable `nodejs_compat` in your Worker. The [server entry point](../src/server.ts) leaves plan registration and Worker configuration to you. The [generator](../scripts/sdk/render.ts) returns strings without reading arguments or writing files.
 
 ```ts
-import { appleVerifier, createDb, parsePlan, planRoutes, registerPlans } from "cloudflare-analytics-worker/server";
+import { registerPlans } from "cloudflare-analytics-worker/server";
 import { render } from "cloudflare-analytics-worker/render";
 import source from "./plans/v1.json";
 
-const plan = parsePlan(source);
-const registry = registerPlans([source], []);
+const registry = registerPlans([source]);
 const { swift, typescript } = render([source]);
 ```
 
-Run generation at build time. For request handling, follow [the Worker entry point](../src/index.ts) with your own registry. Validate both secrets and Apple identifiers, pass your D1 binding to `createDb` and mount `planRoutes` on Hono with your registry and `appleVerifier`. Apply [the schema](../migrations/0001_events.sql) and schedule receipt cleanup in your deployment.
+Run generation at build time. For request handling, follow [the Worker entry point](../src/index.ts) with your own registry. Validate both secrets and Apple identifiers. Mount `planRoutes` on Hono with your D1 binding, registry and `appleVerifier`. It throws if the signing key is not 64 lowercase hexadecimal characters. Apply [the schema](../migrations/0001_events.sql) and schedule receipt cleanup in your deployment.

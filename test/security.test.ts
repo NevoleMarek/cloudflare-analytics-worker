@@ -54,3 +54,20 @@ test("D1 rolls back the receipt when the count cannot be persisted", async () =>
     0,
   );
 });
+
+test("Invalid JSON returns 400 and an oversized stream without Content-Length returns 413", async () => {
+  await using demo = await local(8921);
+  const send = (body: BodyInit) =>
+    demo.api.request("/v1/apps/demo/native/events/v2/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      duplex: "half",
+    } as RequestInit);
+  assert.equal((await send("{")).status, 400);
+  const oversized = JSON.stringify({ grant: "x".repeat(4096) });
+  assert.equal(
+    (await send(new Blob([oversized]).stream() as BodyInit)).status,
+    413,
+  );
+});

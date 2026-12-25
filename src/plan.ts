@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
+export function hash(value: string) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
 export const maxSlots = 128;
 const identifier = z
   .string()
@@ -72,9 +76,6 @@ export function parsePlan(input: unknown) {
     slots: slots.map((item) => normalize(item)),
   };
   validateVariants(plan.slots);
-  const planDigest = createHash("sha256")
-    .update(JSON.stringify(plan))
-    .digest("hex");
-  return { ...plan, clientName, planDigest };
+  return { ...plan, clientName, planDigest: hash(JSON.stringify(plan)) };
 }
 export type Plan = ReturnType<typeof parsePlan>;

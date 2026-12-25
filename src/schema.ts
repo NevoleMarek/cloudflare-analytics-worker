@@ -8,7 +8,7 @@ function firstMonday(year: number) {
   return fourth - ((new Date(fourth).getUTCDay() + 6) % 7) * dayMs;
 }
 
-export function startOfWeek(week: string) {
+function startOfWeek(week: string) {
   const year = Number(week.slice(0, 4));
   const start = firstMonday(year) + (Number(week.slice(6)) - 1) * weekMs;
   return start < firstMonday(year + 1) ? start : Number.NaN;
@@ -27,7 +27,6 @@ export const filters = z.strictObject({
   platform: platform.optional(),
   appVersion: appVersion.optional(),
 });
-export type Filters = z.output<typeof filters>;
 export function grantExpiry(week: string) {
   const end = new Date(startOfWeek(week) + weekMs);
   const month = end.getUTCMonth();

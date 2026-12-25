@@ -5,10 +5,8 @@ import type {
 import { Hono } from "hono";
 import { z } from "zod";
 import { appleVerifier } from "./apple";
-import { createDb } from "./db";
 import { registry } from "./plans";
-import { planRoutes } from "./plan-routes";
-import { handleError } from "./request-event";
+import { handleError, planRoutes } from "./plan-routes";
 import { dayMs } from "./schema";
 
 const credential = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -38,7 +36,7 @@ export default {
     });
     const api = new Hono();
     api.onError(handleError);
-    planRoutes(api, createDb(env.DB), {
+    planRoutes(api, env.DB, {
       apps: [{ registry, verifier }],
       clock: Date.now,
       token: REPORT_TOKEN,

@@ -1,15 +1,22 @@
 import { Buffer } from "node:buffer";
-import { Hono } from "hono";
+import type { D1Database } from "@cloudflare/workers-types";
+import type { Context, Hono } from "hono";
 import { bearerAuth } from "hono/bearer-auth";
-import type { Database } from "./db";
-import { bodyLimit, readJson } from "./request-event";
+import { bodyLimit } from "hono/body-limit";
+import { HTTPException } from "hono/http-exception";
 import { challenge, enroll, submit } from "./plan-api";
 import type { Authenticator, Registry } from "./plan-registry";
-import { planReport } from "./plan-report";
+import { countReport, ratioReport } from "./plan-report";
+
+const actions = [
+  ["challenge", 8192, challenge],
+  ["enroll", 32_768, enroll],
+  ["submit", 4096, submit],
+] as const;
 
 export function planRoutes(
   api: Hono,
-  db: Database,
+  db: D1Database,
   {
     apps,
     clock,
@@ -18,73 +25,60 @@ export function planRoutes(
   }: {
     apps: ReadonlyArray<{ registry: Registry; verifier: Authenticator }>;
     clock: () => number;
-    token: string | null;
-    secret: string | null;
+    token: string;
+    secret: string;
   },
 ) {
-  for (const { registry, verifier } of apps.values()) {
+  if (!/^[a-f0-9]{64}$/u.test(secret)) throw new Error("Invalid secret");
+  const key = Buffer.from(secret, "hex");
+  for (const { registry, verifier } of apps) {
     const prefix = `/v1/apps/${registry.app}`;
-    api.route(
-      `${prefix}/native/events/v2`,
-      planApi(db, secret, { clock, registry, verifier }),
+    api.use(`${prefix}/*`, async (c, next) => {
+      await next();
+      c.header("Cache-Control", "no-store");
+    });
+    api.use(`${prefix}/report/*`, bearerAuth({ token }));
+    api.get(`${prefix}/report/events/v2`, (c) =>
+      countReport(c, { db, registry }),
     );
-    for (const kind of ["events/v2", "metrics"]) {
-      api.get(
-        `${prefix}/report/${kind}`,
-        async (c, next) => {
-          await next();
-          c.header("Cache-Control", "no-store");
+    api.get(`${prefix}/report/metrics`, (c) =>
+      ratioReport(c, { db, registry }),
+    );
+    for (const [name, maxSize, handle] of actions) {
+      api.post(
+        `${prefix}/native/events/v2/${name}`,
+        bodyLimit({ maxSize }),
+        async (c) => {
+          const type = c.req.header("content-type") ?? "";
+          if (!/^application\/json(?:\s*;|$)/iu.test(type)) {
+            return c.body(null, 415);
+          }
+          const input = await c.req.json().catch((error) => {
+            if (error instanceof SyntaxError) return undefined;
+            throw error;
+          });
+          return handle(c, input, {
+            db,
+            registry,
+            verifier,
+            key,
+            now: clock(),
+          });
         },
-        token === null
-          ? (c) => c.json({ detail: "Unavailable" }, 503)
-          : bearerAuth({ token }),
-        (c) => planReport(c, { db, registry }, kind === "metrics"),
       );
     }
   }
 }
-function planApi(
-  db: Database,
-  secret: string | null,
-  options: { registry: Registry; verifier: Authenticator; clock: () => number },
-) {
-  const api = new Hono();
-  const key =
-    secret !== null && /^[a-f0-9]{64}$/u.test(secret)
-      ? Buffer.from(secret, "hex")
-      : null;
-  const actions = [
-    ["challenge", 8192, challenge],
-    ["enroll", 32_768, enroll],
-    ["submit", 4096, submit],
-  ] as const;
-  for (const [name, maxSize, handle] of actions) {
-    api.post(
-      `/${name}`,
-      async (c, next) => {
-        c.header("Cache-Control", "no-store");
-        await next();
-      },
-      bodyLimit({ maxSize }),
-      async (c) => {
-        if (key === null) {
-          return c.body(null, 503);
-        }
-        if (
-          !/^application\/json(?:\s*;|$)/iu.test(
-            c.req.header("content-type") ?? "",
-          )
-        ) {
-          return c.body(null, 415);
-        }
-        return handle(c, await readJson(c), {
-          ...options,
-          key,
-          db,
-          now: options.clock(),
-        });
-      },
-    );
+
+export function handleError(error: Error, c: Context) {
+  if (error instanceof HTTPException) {
+    return error.getResponse();
   }
-  return api;
+  // Log only error types. Messages can contain request data.
+  const name = (value: unknown) =>
+    value instanceof Error ? value.constructor.name : undefined;
+  console.error(
+    JSON.stringify({ error: name(error), cause: name(error.cause) }),
+  );
+  return c.json({ detail: "Internal Server Error" }, 500);
 }

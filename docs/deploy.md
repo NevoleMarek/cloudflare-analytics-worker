@@ -1,6 +1,6 @@
 # Deploy a Worker
 
-Use the [Deploy to Cloudflare button](../README.md) or configure a checkout manually. No release or package publication is required.
+Use the [Deploy to Cloudflare button](../README.md) or configure a checkout manually.
 
 ## Deploy through Cloudflare
 
@@ -27,6 +27,6 @@ For a manual deployment, configure your own D1 database ID and Apple variables i
 
 ## Updates
 
-Pin the SDK and Worker source to a reviewed upstream revision. Review upstream changes and migrations in your deployment copy before updating. Preserve your plans, bindings, secrets and generated files there. The upstream project does not need your configuration.
+Pin the SDK and Worker source to a reviewed upstream revision. Review upstream changes and migrations in your deployment copy before updating. Preserve your plans, bindings, secrets and generated files there.
 
 Changing the signing key invalidates outstanding grants. The reporting token can rotate independently.

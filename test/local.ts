@@ -4,10 +4,8 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { Hono } from "hono";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import plan from "../examples/plan.json";
-import { createDb } from "../src/db";
 import { registerPlans } from "../src/plan-registry";
-import { planRoutes } from "../src/plan-routes";
-import { handleError } from "../src/request-event";
+import { handleError, planRoutes } from "../src/plan-routes";
 
 export async function migrate(mf: Miniflare) {
   const db = await mf.getD1Database("DB", "local");
@@ -35,7 +33,7 @@ export async function local(port: number) {
     const binding = await migrate(mf);
     const api = new Hono();
     api.onError(handleError);
-    const registry = registerPlans([plan], []);
+    const registry = registerPlans([plan]);
     // Only this test harness accepts a synthetic attestation.
     const verifier = {
       enroll: ({ attestation }: { attestation: string }) =>
@@ -44,10 +42,10 @@ export async function local(port: number) {
     const token = randomBytes(32).toString("hex");
     const secret = randomBytes(32).toString("hex");
     const clock = { now: Date.UTC(2099, 0, 1) };
-    planRoutes(api, createDb(binding), {
+    planRoutes(api, binding, {
       apps: [
         { registry, verifier },
-        { registry: registerPlans([{ ...plan, app: "other" }], []), verifier },
+        { registry: registerPlans([{ ...plan, app: "other" }]), verifier },
       ],
       clock: () => clock.now,
       token,
@@ -97,6 +95,7 @@ export async function local(port: number) {
       };
     }
     return {
+      api,
       post,
       report,
       issue,

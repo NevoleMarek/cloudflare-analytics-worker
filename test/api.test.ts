@@ -58,3 +58,21 @@ test("Retries count once, conflicting grants cannot replace a receipt, and isola
     ),
   );
 });
+
+test("Report filters return only the matching weekly totals", async () => {
+  await using demo = await local(8920);
+  const { grants } = await demo.issue();
+  await demo.post("submit", { grant: grants[0].grant });
+  for (const [filter, rows] of [
+    ["participationWeek=2099-W01", 1],
+    ["participationWeek=2099-W02", 0],
+    ["appVersion=1.0.0&platform=ios&planVersion=1", 1],
+    ["appVersion=2.0.0", 0],
+    ["environment=development", 0],
+  ] as const) {
+    const report = (await (
+      await demo.report("events/v2?" + filter)
+    ).json()) as { rows: unknown[] };
+    assert.equal(report.rows.length, rows, filter);
+  }
+});

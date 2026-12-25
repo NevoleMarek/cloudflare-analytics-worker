@@ -18,7 +18,7 @@ import { registerPlans } from "../src/plan-registry";
 
 test("Both clients use the newest plan and match the registered digest regardless of discovery order", () => {
   const latest = { ...plan, planVersion: 2, slots: [plan.slots[0]] };
-  const { plans } = registerPlans([plan, latest], []);
+  const { plans } = registerPlans([plan, latest]);
   assert.equal(plans[0].planDigest, demoPlan.planDigest);
   const generated = render([latest, plan]);
   assert.deepEqual(generated, render([plan, latest]));
@@ -55,7 +55,7 @@ test("A deployment cannot redefine a slot key across versions", () => {
     planVersion: 2,
     slots: [{ key: "opened", event: "changed", properties: {} }],
   };
-  assert.throws(() => registerPlans([plan, changed], []), /Redefined slot/);
+  assert.throws(() => registerPlans([plan, changed]), /Redefined slot/);
 });
 
 test("CLI check identifies stale consumer output without rewriting it", () => {
