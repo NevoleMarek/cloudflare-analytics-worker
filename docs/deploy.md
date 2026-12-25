@@ -11,13 +11,15 @@ Use the [Deploy to Cloudflare button](../README.md) or configure a checkout manu
 
 ## Accept web events
 
-Web enrollment is off until you set a [Turnstile](https://developers.cloudflare.com/turnstile/) secret. Until then the web routes return HTTP 404.
+The web route returns HTTP 404 until you list your websites.
 
-1. [Create a widget](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/) in **Invisible** mode, used only for analytics. List your site's hostnames: they decide which sites can enroll. Keep the sitekey for your site.
-2. Store the widget's secret key with `bunx wrangler secret put TURNSTILE_SECRET_KEY`. A wrong secret returns HTTP 500 on every web enrollment.
-3. Without an iOS app, leave both `APPLE_TEAM_ID` and `APPLE_BUNDLE_ID` blank. The Worker accepts blank values only with a Turnstile secret, and its iOS routes return HTTP 404. Never blank them while an iOS app uses this Worker: installed apps retry, but drop events after 14 days and can close an unfinished opt-in for good after one.
+1. Set `WEB_ORIGINS` in [wrangler.json](../wrangler.json) to their exact origins, separated by commas, for example `https://example.com,https://www.example.com`. Leave out paths and trailing slashes. An invalid entry returns HTTP 503 on every route.
+2. Deploy the Worker with your [plan](events.md), then follow the [website setup](web.md).
+3. Without an iOS app, leave both `APPLE_TEAM_ID` and `APPLE_BUNDLE_ID` blank. The Worker accepts blank values only with `WEB_ORIGINS`, and its iOS routes return HTTP 404. Never blank them while an iOS app uses this Worker: installed apps retry, but drop events after 14 days and can close an unfinished opt-in for good after one.
 
-For local development, use [test keys](web.md#use). Never set a test secret on a deployed Worker: it accepts anyone.
+Origins starting with `http://`, such as `http://localhost:3000`, count as development. For a local Worker, set `WEB_ORIGINS` in `.dev.vars`.
+
+The `WEB_LIMITER` binding allows about 100 requests per minute from one IP address, or one /64 network for IPv6. Cloudflare counts [approximately and separately in each location](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/), and Workers in your account with the same `namespace_id` share the count. On a custom domain you can add a [WAF rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/) (the Free plan includes one).
 
 ## Try a local checkout instead
 

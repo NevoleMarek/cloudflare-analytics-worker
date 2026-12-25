@@ -3,12 +3,19 @@
   "name": "cloudflare-analytics-worker",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  "vars": { "APPLE_TEAM_ID": "", "APPLE_BUNDLE_ID": "" },
+  "vars": { "APPLE_TEAM_ID": "", "APPLE_BUNDLE_ID": "", "WEB_ORIGINS": "" },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "analytics",
       "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "WEB_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 100, "period": 60 }
     }
   ],
   "triggers": { "crons": ["10 0 * * *"] }

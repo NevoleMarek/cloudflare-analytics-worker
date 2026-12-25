@@ -1,6 +1,5 @@
 import type { appleVerifier } from "./apple";
 import { type Plan, parsePlan } from "./plan";
-import type { turnstileVerifier } from "./turnstile";
 
 export function registerPlans(sources: readonly unknown[]) {
   const plans = sources.map((source) => parsePlan(source));
@@ -29,4 +28,3 @@ function validateKeys(plans: Plan[]) {
   }
 }
 export type Authenticator = ReturnType<typeof appleVerifier>;
-export type WebVerifier = ReturnType<typeof turnstileVerifier>;

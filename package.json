@@ -30,6 +30,9 @@
       "APPLE_BUNDLE_ID": {
         "description": "Enter the iOS bundle identifier used for App Attest. This value appears in the repository."
       },
+      "WEB_ORIGINS": {
+        "description": "Optional. Enter your websites' exact origins, separated by commas, for example `https://example.com`."
+      },
       "DB": {
         "description": "Choose a new D1 database for the event counts and temporary receipts."
       }

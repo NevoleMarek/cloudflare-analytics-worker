@@ -5,113 +5,121 @@ interface Plan {
   readonly participationKey: string;
   readonly slots: readonly { readonly key: string }[];
 }
-interface State {
-  // Every event key recorded so far, participation first.
-  recorded: string[];
-  // Unused grants, present after enrollment. Each event's grant goes once it is sent.
-  grants?: { key: string; grant: string }[];
-}
-interface Turnstile {
-  render(box: HTMLElement, options: object): string | null | undefined;
-  remove(widget: string): void;
+// Fixed at opt-in, even if the site ships a newer plan later.
+interface OptIn {
+  cohort: {
+    participationWeek: string;
+    planVersion: number;
+    planDigest: string;
+  };
+  // One random ID for each event of the plan, participation first.
+  eventIds: [key: string, id: string][];
 }
 
-const timeout = 30_000;
-const enrollmentWindow = 14 * 86_400_000;
+// The UTC ISO week, which belongs to the year of its Thursday.
+function currentWeek() {
+  const day = new Date();
+  day.setUTCDate(day.getUTCDate() + 4 - (day.getUTCDay() || 7));
+  const year = day.getUTCFullYear();
+  const week = 1 + Math.floor((+day - Date.UTC(year, 0, 1)) / 604_800_000);
+  return `${year}-W${String(week).padStart(2, "0")}`;
+}
 
 export class AnalyticsClient<const P extends Plan> {
   readonly #plan: P;
   readonly #endpoint: string;
-  readonly #sitekey: string;
-  readonly #consentKey: string;
-  readonly #stateKey: string;
+  readonly #optInKey: string;
+  readonly #recordedKey: string;
   #waiting = false;
-  #stopChallenge?: () => void;
 
   /** Sends events left from earlier visits. Does nothing without a stored opt-in. */
-  constructor(plan: P, options: { url: string; sitekey: string }) {
+  constructor(plan: P, options: { url: string }) {
     this.#plan = plan;
     this.#endpoint = new URL(
-      `/v1/apps/${plan.app}/web/events/v2/`,
+      `/v1/apps/${plan.app}/web/events/v2`,
       options.url,
     ).href;
-    this.#sitekey = options.sitekey;
-    this.#consentKey = `analytics:${plan.app}`;
-    this.#stateKey = `${this.#consentKey}:state`;
-    // After an opt-out in another tab, stop here too and erase any late write.
+    this.#optInKey = `analytics:${plan.app}`;
+    this.#recordedKey = `${this.#optInKey}:recorded`;
+    // After an opt-out in another tab, erase any late write from this one.
     globalThis.window?.addEventListener("storage", () => {
       if (!this.enabled) this.disable();
     });
-    // A client created in <head> has no page to run the challenge in yet.
-    if (globalThis.document?.body === null)
-      document.addEventListener("DOMContentLoaded", () => this.#deliver());
     this.#deliver();
   }
 
   get enabled() {
-    return this.#consent() !== null;
+    return this.#optIn() !== null;
   }
 
   /** Call only on an explicit opt-in. Throws if the browser cannot save the choice. */
   enable() {
     if (!this.enabled) {
       this.disable();
-      localStorage.setItem(this.#consentKey, String(Date.now()));
+      const { planVersion, planDigest, participationKey, slots } = this.#plan;
+      const keys = new Set([participationKey, ...slots.map(({ key }) => key)]);
+      const optIn: OptIn = {
+        cohort: { participationWeek: currentWeek(), planVersion, planDigest },
+        eventIds: [...keys].map((key) => [key, crypto.randomUUID()]),
+      };
+      localStorage.setItem(this.#optInKey, JSON.stringify(optIn));
     }
     this.#deliver();
   }
 
   /** Erases everything stored, or throws. Requests already started cannot be recalled. */
   disable() {
-    // The choice goes last, so other tabs hear of it once the state is gone.
-    localStorage.removeItem(this.#stateKey);
-    localStorage.removeItem(this.#consentKey);
-    this.#stopChallenge?.();
+    // The choice goes last, so other tabs hear of it once the events are gone.
+    localStorage.removeItem(this.#recordedKey);
+    localStorage.removeItem(this.#optInKey);
   }
 
   /** Counts an event once. Does nothing without a stored opt-in and never throws. */
   record(key: P["slots"][number]["key"]) {
-    if (!this.enabled) return;
+    const optIn = this.#optIn();
+    if (!optIn) return;
     try {
-      const state = this.#load();
-      if (!state.recorded.includes(key)) state.recorded.push(key);
-      this.#save(state);
+      const recorded = this.#recorded(optIn);
+      if (!recorded.has(key)) this.#save(recorded.set(key, false));
     } catch (error) {
       console.debug("Analytics event not saved:", error);
     }
     this.#deliver();
   }
 
-  // The opt-in time also tells one opt-in from the next. Null when off, blocked or on a server.
-  #consent() {
+  // Null when off, unreadable, blocked or on a server.
+  #optIn() {
     try {
-      return localStorage.getItem(this.#consentKey);
+      const optIn: OptIn = JSON.parse(localStorage.getItem(this.#optInKey)!);
+      return optIn.eventIds[0] ? optIn : null;
     } catch {
       return null;
     }
   }
 
-  // Missing or damaged state starts over, with participation recorded.
-  #load(): State {
+  // Each recorded event and whether it is finished. Opting in records participation.
+  #recorded({ eventIds }: OptIn) {
+    const recorded = new Map([[eventIds[0]![0], false]]);
     try {
-      const state = JSON.parse(localStorage.getItem(this.#stateKey)!);
-      if (Array.isArray(state.recorded) && Array.isArray(state.grants ?? []))
-        return state;
-    } catch {}
-    return { recorded: [this.#plan.participationKey] };
+      const saved = JSON.parse(localStorage.getItem(this.#recordedKey)!);
+      for (const [key, finished] of saved) recorded.set(key, finished);
+    } catch {
+      // Nothing saved yet, or damaged. Sending an event again keeps its ID.
+    }
+    return recorded;
   }
 
   // Another tab writing in the same instant can drop one update.
-  #save(state: State) {
-    localStorage.setItem(this.#stateKey, JSON.stringify(state));
+  #save(recorded: Map<string, boolean>) {
+    localStorage.setItem(this.#recordedKey, JSON.stringify([...recorded]));
   }
 
   // One tab sends at a time. After a failure, the next event or visit tries again.
   #deliver() {
-    if (this.#waiting || !this.enabled || !document.body) return;
+    if (this.#waiting || !this.enabled) return;
     this.#waiting = true;
     navigator.locks
-      ?.request(this.#consentKey, () => {
+      ?.request(this.#optInKey, () => {
         this.#waiting = false;
         return this.#send();
       })
@@ -119,83 +127,25 @@ export class AnalyticsClient<const P extends Plan> {
   }
 
   async #send() {
-    const consent = this.#consent();
-    if (consent === null) return;
-    if (!this.#load().grants) {
-      if (Date.now() - Number(consent) > enrollmentWindow) return;
-      const eventIds = this.#plan.slots.map(() => crypto.randomUUID());
-      const token = await this.#solveChallenge(eventIds[0]!);
-      if (this.#consent() !== consent) return;
-      const { planVersion, planDigest } = this.#plan;
-      const input = { planVersion, planDigest, eventIds, token };
-      const response = await this.#post("enroll", input);
-      if (response.status !== 200) return;
-      const { grants } = (await response.json()) as Required<State>;
-      if (this.#consent() !== consent) return;
-      // Another tab's grants can appear late. Replacing used ones would count twice.
-      this.#save({ grants, ...this.#load() });
-    }
-    while (this.#consent() === consent) {
-      const { recorded, grants = [] } = this.#load();
-      const next = recorded
-        .map((key) => grants.find((item) => item.key === key))
-        .find((item) => item);
-      if (!next) return;
-      const { status } = await this.#post("submit", { grant: next.grant });
-      if (![204, 401, 409].includes(status)) return;
-      if (this.#consent() !== consent) return;
-      const unused = grants.filter((item) => item !== next);
-      this.#save({ ...this.#load(), grants: unused });
-    }
-  }
-
-  #post(action: string, body: object) {
-    return fetch(this.#endpoint + action, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      credentials: "omit",
-      referrerPolicy: "no-referrer",
-      keepalive: true,
-      signal: AbortSignal.timeout(timeout),
-    });
-  }
-
-  // Loads Cloudflare's script, so call it only after opt-in.
-  async #solveChallenge(cData: string) {
-    const page = globalThis as { turnstile?: Turnstile };
-    const box = document.createElement("div");
-    // Out of the page's layout, so it cannot move anything.
-    box.style.position = "fixed";
-    let widget: string | null | undefined;
-    try {
-      return await new Promise<string>((resolve, reject) => {
-        this.#stopChallenge = () => reject("opted out");
-        AbortSignal.timeout(timeout).onabort = () =>
-          reject("Turnstile did not answer");
-        const render = () => {
-          // The script can finish loading after the challenge was stopped.
-          if (!box.isConnected) return;
-          widget = page.turnstile!.render(box, {
-            sitekey: this.#sitekey,
-            cData,
-            retry: "never",
-            callback: resolve,
-            "error-callback": reject,
-          });
-        };
-        document.body.appendChild(box);
-        if (page.turnstile) return render();
-        const script = document.createElement("script");
-        script.src =
-          "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-        script.onerror = reject;
-        script.onload = () => Promise.resolve().then(render).catch(reject);
-        box.appendChild(script);
+    const optIn = this.#optIn();
+    if (!optIn) return;
+    for (const [key, eventId] of optIn.eventIds) {
+      if (this.#recorded(optIn).get(key) !== false) continue;
+      const { status } = await fetch(this.#endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...optIn.cohort, key, eventId }),
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        keepalive: true,
+        signal: AbortSignal.timeout(30_000),
       });
-    } finally {
-      if (widget) page.turnstile?.remove(widget);
-      box.remove();
+      // After an opt-out, or a new opt-in with new IDs, this answer is obsolete.
+      if (this.#optIn()?.eventIds[0]![1] !== optIn.eventIds[0]![1]) return;
+      if (status === 429) return;
+      // Counted, or never countable. Anything else may not come from the Worker.
+      if (status === 204 || status === 422)
+        this.#save(this.#recorded(optIn).set(key, true));
     }
   }
 }

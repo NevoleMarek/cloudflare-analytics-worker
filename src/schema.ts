@@ -14,14 +14,6 @@ function startOfWeek(week: string) {
   return start < firstMonday(year + 1) ? start : Number.NaN;
 }
 
-export function weekOf(now: number) {
-  // The days around New Year can belong to a week of the adjacent year.
-  let year = new Date(now).getUTCFullYear() + 1;
-  while (now < firstMonday(year)) year--;
-  const week = 1 + Math.floor((now - firstMonday(year)) / weekMs);
-  return `${year}-W${String(week).padStart(2, "0")}`;
-}
-
 const participationWeek = z
   .string()
   .regex(/^20\d{2}-W(?:0[1-9]|[1-4]\d|5[0-3])$/u)

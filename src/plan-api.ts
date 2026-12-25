@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import { type JWTPayload, SignJWT, jwtVerify } from "jose";
 import type { z } from "zod";
 import { collectEvent } from "./event-repository";
-import { type Plan, hash } from "./plan";
+import { hash } from "./plan";
 import {
   challengeClaims,
   commitments,
@@ -11,23 +11,21 @@ import {
   enrollment,
   grantClaims,
   submission,
-  webEnrollment,
+  webSubmission,
 } from "./plan-schema";
-import type { Authenticator, Registry, WebVerifier } from "./plan-registry";
-import { dayMs, eligible, grantExpiry, weekOf } from "./schema";
+import type { Authenticator, Registry } from "./plan-registry";
+import { dayMs, eligible, grantExpiry } from "./schema";
 
 interface Session {
   db: D1Database;
   registry: Registry;
   verifier?: Authenticator;
-  webVerifier?: WebVerifier;
   key: Uint8Array;
   now: number;
 }
-type Cohort = z.output<typeof context>;
 function selected(
   session: Session,
-  body: Pick<Cohort, "participationWeek" | "planVersion" | "planDigest">,
+  body: Omit<z.output<typeof webSubmission>, "key" | "eventId">,
 ) {
   return eligible(body.participationWeek, session.now)
     ? session.registry.plans.find(
@@ -95,47 +93,13 @@ export async function enroll(c: Context, input: unknown, session: Session) {
   ) {
     return c.body(null, 401);
   }
-  return issue(c, plan, context.parse(claims), eventIds, session);
-}
-export async function enrollWeb(c: Context, input: unknown, session: Session) {
-  const parsed = webEnrollment.safeParse(input);
-  if (!parsed.success) {
-    return c.body(null, 400);
-  }
-  const { eventIds, token, ...version } = parsed.data;
-  const participationWeek = weekOf(session.now);
-  const plan = selected(session, { ...version, participationWeek });
-  if (plan?.slots.length !== eventIds.length) {
-    return c.body(null, 400);
-  }
-  const environment = await session.webVerifier?.(token, eventIds[0]);
-  if (!environment) {
-    return c.body(null, 401);
-  }
-  const cohort: Cohort = {
-    environment,
-    platform: "web",
-    // A website has no installed version. Plan versions separate its releases.
-    appVersion: "0.0.0",
-    participationWeek,
-    ...version,
-  };
-  return issue(c, plan, cohort, eventIds, session);
-}
-async function issue(
-  c: Context,
-  plan: Plan,
-  cohort: Cohort,
-  eventIds: string[],
-  session: Session,
-) {
-  const expiresAt = grantExpiry(cohort.participationWeek);
+  const expiresAt = grantExpiry(claims.participationWeek);
   const grants = await Promise.all(
     plan.slots.map(async (item, index) => ({
       key: item.key,
       grant: await sign(
         {
-          ...cohort,
+          ...context.parse(claims),
           app: plan.app,
           ...item,
           eventId: eventIds[index],
@@ -166,4 +130,30 @@ export async function submit(c: Context, input: unknown, session: Session) {
     return c.body(null, 401);
   }
   return c.body(null, await collectEvent(session.db, claims));
+}
+export async function submitWeb(c: Context, input: unknown, session: Session) {
+  const { data } = webSubmission.safeParse(input);
+  if (!data) return c.body(null, 422);
+  const { key, eventId, ...version } = data;
+  const exp = grantExpiry(version.participationWeek);
+  const plan = selected(session, version);
+  // The plan may be registered later, or the browser's clock may be ahead.
+  if (!plan) return c.body(null, session.now < exp * 1000 ? 404 : 422);
+  const item = plan.slots.find((slot) => slot.key === key);
+  if (!item) return c.body(null, 422);
+  const status = await collectEvent(session.db, {
+    environment: c.req.header("Origin")?.startsWith("https:")
+      ? "production"
+      : "development",
+    platform: "web",
+    // A website has no installed version. Plan versions separate its releases.
+    appVersion: "0.0.0",
+    ...version,
+    ...item,
+    eventId,
+    app: plan.app,
+    aud: "event-submit-v2",
+    exp,
+  });
+  return c.body(null, status === 204 ? 204 : 422);
 }

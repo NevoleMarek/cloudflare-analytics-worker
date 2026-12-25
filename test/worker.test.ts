@@ -4,7 +4,7 @@ import test from "node:test";
 import type { D1Database } from "@cloudflare/workers-types";
 import worker from "../src/index";
 import { registry } from "../src/plans";
-import { hex, startWorker } from "./local";
+import { hex, site, startWorker } from "./local";
 
 const root = "http://localhost/v1/apps/" + registry.app;
 const settings = {
@@ -15,55 +15,55 @@ const settings = {
 };
 const json = (data: unknown) => ({
   method: "POST",
-  headers: { "Content-Type": "application/json" },
+  headers: { "Content-Type": "application/json", Origin: site },
   body: JSON.stringify(data),
 });
 
-test("The Worker answers 503 when a setting is missing or both secrets are equal", async () => {
-  const status = async (changes: Partial<typeof settings>) => {
-    const env = { DB: {} as D1Database, ...settings, ...changes };
-    const request = new Request(root + "/report/events/v2");
-    return (await worker.fetch(request, env)).status;
-  };
-  assert.equal(await status({}), 401);
-  for (const name of Object.keys(settings))
-    assert.equal(await status({ [name]: undefined }), 503, name);
-  assert.equal(await status({ REPORT_TOKEN: settings.SIGNING_KEY }), 503);
-});
-
-test("The Turnstile secret opens the web routes, and without Apple settings a web-only Worker has no iOS routes", async (t) => {
-  const [{ planVersion, planDigest, slots }] = registry.plans;
-  const eventIds = slots.map(() => crypto.randomUUID());
-  const web = { planVersion, planDigest, eventIds, token: "solved" };
-  const siteverify = t.mock.method(globalThis, "fetch", async () =>
-    Response.json({ success: true, cdata: eventIds[0] }),
-  );
-  const turnstile = { TURNSTILE_SECRET_KEY: "secret" };
+test("Settings decide which routes exist, and the Worker answers 503 if one is missing or invalid", async () => {
+  const web = { WEB_ORIGINS: site };
   const noApple = { APPLE_TEAM_ID: "", APPLE_BUNDLE_ID: "" };
-  // An empty iOS challenge request gets 400 where its route exists.
+  const limiter = { limit: async () => ({ success: true }) };
+  // Empty requests get 422 and 400 where their routes exist.
   for (const [changes, ...expected] of [
-    [turnstile, 200, 400],
-    [{ TURNSTILE_SECRET_KEY: "" }, 404, 400],
-    [{ ...turnstile, ...noApple }, 200, 404],
+    ...Object.keys(settings).map((name) => [{ [name]: undefined }, 503, 503]),
+    [{ REPORT_TOKEN: settings.SIGNING_KEY }, 503, 503],
+    [{}, 404, 400],
+    [{ WEB_ORIGINS: "" }, 404, 400],
+    [web, 422, 400],
+    [{ WEB_ORIGINS: `http://localhost:3000, ${site}` }, 422, 400],
+    [{ ...web, ...noApple }, 422, 404],
     [noApple, 503, 503],
-    [{ ...turnstile, APPLE_TEAM_ID: "" }, 503, 503],
-    [{ ...turnstile, APPLE_BUNDLE_ID: "" }, 503, 503],
-  ] as const) {
-    const env = { DB: {} as D1Database, ...settings, ...changes };
-    const status = async (path: string, data: unknown) =>
-      (await worker.fetch(new Request(root + path, json(data)), env)).status;
+    [{ ...web, APPLE_TEAM_ID: "" }, 503, 503],
+    [{ ...web, APPLE_BUNDLE_ID: "" }, 503, 503],
+    [{ ...web, WEB_LIMITER: undefined }, 503, 503],
+    [{ WEB_ORIGINS: "site.example" }, 503, 503],
+    [{ WEB_ORIGINS: `${site}/` }, 503, 503],
+    [{ WEB_ORIGINS: "ftp://site.example" }, 503, 503],
+  ] as [object, number, number][]) {
+    const DB = {} as D1Database;
+    const env = { DB, WEB_LIMITER: limiter, ...settings, ...changes };
+    const status = async (path: string) => {
+      const request = new Request(root + path, json({}));
+      return (await worker.fetch(request, env)).status;
+    };
     const actual = [
-      await status("/web/events/v2/enroll", web),
-      await status("/native/events/v2/challenge", {}),
+      await status("/web/events/v2"),
+      await status("/native/events/v2/challenge"),
     ];
     assert.deepEqual(actual, expected, JSON.stringify(changes));
   }
-  const [url, init] = siteverify.mock.calls[0].arguments;
-  const endpoint = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
-  assert.equal(url, endpoint);
-  const form = await new Request(url, init).formData();
-  assert.equal(form.get("secret"), "secret");
-  assert.equal(form.get("response"), "solved");
+});
+
+test("The configured rate limiter stops a burst from one address", async (t) => {
+  const { worker } = await startWorker(t, { ...settings, WEB_ORIGINS: site });
+  const request = json({});
+  const statuses = new Set<number>();
+  // The local limiter allows 100 per clock minute, and a burst may cross one.
+  for (let sent = 0; sent < 201; sent++) {
+    const { status } = await worker.fetch(root + "/web/events/v2", request);
+    statuses.add(status);
+  }
+  assert.deepEqual([...statuses], [422, 429]);
 });
 
 test("The configured Worker requires the report token, forbids caching and rejects a synthetic attestation", async (t) => {
