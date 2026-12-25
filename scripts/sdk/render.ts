@@ -12,7 +12,7 @@ export function render(inputs: readonly unknown[]) {
     throw new Error(`Reserved clientName ${plan.clientName}`);
   }
   return {
-    swift: [banner, "import AnalyticsClient", renderSwift(plan)].join("\n\n"),
+    swift: [banner, "import WorkerAnalytics", renderSwift(plan)].join("\n\n"),
     typescript: [banner, renderTypeScript(plan)].join("\n\n"),
   };
 }

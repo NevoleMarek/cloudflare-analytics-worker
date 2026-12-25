@@ -2,8 +2,13 @@ import DeviceCheck
 import Foundation
 
 public enum ClientError: Error {
-    case changedEndpoint, invalidBaseURL, alreadyInUse, invalidPlan, invalidVersion, invalidDate,
-        missingInstallation, distributionUnverified, collectionUnavailable
+    case changedEndpoint, invalidBaseURL, alreadyInUse, invalidPlan, invalidVersion, invalidDate
+    /// This installation is closed for good.
+    case collectionUnavailable
+    /// Verification did not finish. Retrying can help.
+    case distributionUnverified
+    /// This device or build cannot collect. Retrying cannot help.
+    case unsupported
 }
 
 public actor AnalyticsClient<Event: AnalyticsEvent> {
@@ -73,12 +78,8 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
     }
 
     /// Call only upon an explicit opt-in. Consent is durable before dispatch starts.
-    public func enable() async throws {
-        try await activate(optIn: true)
-    }
-
-    /// Queue already-reached milestones atomically with a new opt-in. Ignored if already enabled.
-    public func enable(alreadyReached events: [Event]) async throws {
+    /// Milestones already reached are queued atomically with a new opt-in, or ignored if already enabled.
+    public func enable(alreadyReached events: [Event] = []) async throws {
         try await activate(optIn: true, alreadyReached: events)
     }
 
@@ -88,25 +89,25 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
     }
 
     private func activate(optIn: Bool, alreadyReached: [Event] = []) async throws {
-        if state == nil, try storage.enabled() {
-            guard let restored = try storage.load() else { throw ClientError.missingInstallation }
-            if restored.optedInAt != nil {
-                guard restored.endpoint == transport.endpoint else { throw ClientError.changedEndpoint }
-                state = restored
-            }
+        if state == nil, try storage.enabled(),
+            let restored = try storage.load(), restored.optedInAt != nil
+        {
+            guard restored.endpoint == transport.endpoint else { throw ClientError.changedEndpoint }
+            state = restored
         }
         guard state != nil || optIn else { return }
         let existing = try pruneExisting(now: now())
         if optIn && existing?.enrollment == .closed { throw ClientError.collectionUnavailable }
         foreground = true
         try await prepare(alreadyReached: alreadyReached)
-        // The verification wait also counts toward delivery deadlines.
-        if existing != nil, foreground {
-            let current = try pruneExisting(now: now())
-            if optIn && current?.enrollment == .closed { throw ClientError.collectionUnavailable }
-        }
-        if optIn {
-            guard case .eligible = distribution else { throw ClientError.distributionUnverified }
+        if optIn { try requireEligible() }
+    }
+
+    private func requireEligible() throws {
+        switch distribution {
+        case .eligible: return
+        case .ineligible: throw ClientError.unsupported
+        case .unchecked, .checking: throw ClientError.distributionUnverified
         }
     }
 
@@ -141,8 +142,6 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         value.optedInAt = instant
         value.enqueue(value.participation, now: instant)
         for event in alreadyReached { value.enqueue(event.eventKey, now: instant) }
-        value.prune(now: instant)
-        guard value.enrollment != .closed else { throw ClientError.collectionUnavailable }
         try storage.save(value)
         do {
             try storage.setEnabled(true)
@@ -183,16 +182,16 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         worker = nil
     }
 
-    /// Drops events while off. Never buffer an event from an unverified build.
+    /// Drops events while off and until `resume` has run. Never buffer an event from an unverified build.
     public func record(_ event: Event) throws {
         let instant = now()
         let active = try pruneActive(now: instant)
         if case .checking = distribution { throw ClientError.distributionUnverified }
         guard var value = active else { return }
-        guard case .eligible = distribution else { throw ClientError.distributionUnverified }
+        try requireEligible()
         value.enqueue(event.eventKey, now: instant)
         try save(value)
-        try start()
+        start()
     }
 
     private func save(_ value: Installation) throws {
@@ -203,7 +202,7 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
 
     private func prepare(alreadyReached: [Event] = []) async throws {
         switch distribution {
-        case .eligible: try start()
+        case .eligible: start()
         case .ineligible: return
         case .checking(let task): try await task.value
         case .unchecked(let retry):
@@ -236,7 +235,7 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         }
         if active == nil { try persistOptIn(alreadyReached: alreadyReached) }
         distribution = .eligible
-        try start()
+        start()
     }
 
     private func schedule(after delay: TimeInterval) {
@@ -247,7 +246,7 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         }
     }
 
-    private func start() throws {
+    private func start() {
         guard foreground, worker == nil, state != nil else { return }
         timer?.cancel()
         worker = Task {
@@ -291,12 +290,7 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
     }
 
     private func post(_ route: Route, _ data: Data) async throws -> Response {
-        let response: Response
-        do {
-            response = try await transport.post(route, body: data)
-        } catch {
-            response = Response(status: 503)
-        }
+        let response = (try? await transport.post(route, body: data)) ?? Response(status: 503)
         try Task.checkCancellation()
         return response
     }
@@ -305,7 +299,7 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         guard var retry = value.pending[key] else { return }
         let instant = now()
         retry.next = instant.addingTimeInterval(
-            max(jitter(retry.ceiling), response.minimumDelay(from: instant)))
+            max(jitter(retry.ceiling), TimeInterval(response.retryAfter)))
         retry.ceiling = min(300, retry.ceiling * 2)
         value.pending[key] = retry
         value.prune(now: instant)
@@ -313,13 +307,11 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
 
     private func challenge(_ current: Installation) async throws {
         let request = Challenge(current)
-        let body = try JSONEncoder().encode(request)
-        guard body.count <= 8192 else { return try abandon() }
-        let response = try await post(.challenge, body)
+        let response = try await post(.challenge, JSONEncoder().encode(request))
         guard var value = try pruneActive(now: now()), value.enrollment == .fresh else { return }
         guard response.status == 200,
             let token = try? JSONDecoder().decode(ChallengeResponse.self, from: response.body).challenge,
-            token.isToken(maximum: 2048)
+            token.isToken
         else {
             // No key exists yet, so even a rejection is safe to retry.
             backOff(&value, key: value.participation, after: response)
@@ -330,9 +322,7 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         let key = try? await device.generateKey()
         try Task.checkCancellation()
         guard try pruneActive(now: now())?.enrollment == .reserved else { return }
-        guard let key, key.utf8.count == 44, Data(base64Encoded: key)?.count == 32 else {
-            return try abandon()
-        }
+        guard let key else { return try abandon() }
         try await attest(key, challenge: token, ids: request.eventIds)
     }
 
@@ -356,13 +346,8 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
         }
         try Task.checkCancellation()
         guard var value = try pruneActive(now: now()), value.enrollment == .reserved else { return }
-        guard (1...18_432).contains(evidence.count) else { return try abandon() }
         let request = Evidence(challenge: challenge, keyId: key, attestation: evidence, eventIds: ids)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .withoutEscapingSlashes
-        let body = try encoder.encode(request)
-        guard body.count <= 32_768 else { return try abandon() }
-        value.enrollment = .recovering(body)
+        value.enrollment = .recovering(try JSONEncoder().encode(request))
         value.pending[value.participation]?.next = .distantPast
         try save(value)
     }
@@ -387,11 +372,7 @@ public actor AnalyticsClient<Event: AnalyticsEvent> {
 
     private func submit(_ key: String, in current: Installation) async throws {
         guard let grant = current.grants[key] else { return try abandon() }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .withoutEscapingSlashes
-        let body = try encoder.encode(["grant": grant])
-        guard body.count <= 4096 else { return try abandon() }
-        let response = try await post(.submit, body)
+        let response = try await post(.submit, JSONEncoder().encode(["grant": grant]))
         guard var value = state, value.enrollment == .ready, value.pending[key] != nil else { return }
         if response.retryable {
             backOff(&value, key: key, after: response)

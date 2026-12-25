@@ -28,8 +28,8 @@ struct Evidence: Encodable {
 }
 
 extension String {
-    func isToken(maximum: Int) -> Bool {
-        (1...maximum).contains(utf8.count) && utf8.allSatisfy { (33...126).contains($0) }
+    var isToken: Bool {
+        (1...2048).contains(utf8.count) && utf8.allSatisfy { (33...126).contains($0) }
     }
 }
 
@@ -46,7 +46,7 @@ struct Grants: Decodable {
             grants.count == state.keys.count,
             Set(grants.map(\.key)) == Set(state.keys),
             Set(grants.map(\.grant)).count == grants.count,
-            grants.allSatisfy({ $0.grant.isToken(maximum: 2048) })
+            grants.allSatisfy({ $0.grant.isToken })
         else { return nil }
         return Dictionary(
             uniqueKeysWithValues: grants.filter { !state.spent.contains($0.key) }.map { ($0.key, $0.grant) })

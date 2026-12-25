@@ -11,7 +11,7 @@ protocol Storage: Sendable {
 struct DeviceStorage: Storage {
     let app: String
 
-    private var directory: URL {
+    var directory: URL {
         URL.applicationSupportDirectory.appending(path: "AnalyticsClient-\(app)", directoryHint: .isDirectory)
     }
 

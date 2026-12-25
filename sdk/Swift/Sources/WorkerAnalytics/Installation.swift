@@ -1,13 +1,13 @@
 import Foundation
 
-public struct Consent: Codable, Sendable, Equatable {
+public struct Consent: Sendable, Equatable {
     public let original: Date
     public let current: Date
 }
 
 struct Retry: Codable, Equatable {
-    // Nil for distribution checks and legacy queues without a known enqueue time.
-    var deliveryDeadline: Date?
+    // Distribution checks have no deadline.
+    var deliveryDeadline = Date.distantFuture
     var next = Date.distantPast
     var ceiling: TimeInterval = 2
 }
@@ -23,8 +23,6 @@ enum Enrollment: Codable, Equatable {
 }
 
 struct Installation: Codable, Equatable {
-    // Earlier withdrawals erased the queue without retiring every grant.
-    let retentionVersion: Int?
     let endpoint: URL
     let original: Date
     // A second revocation signal if the separate choice file could not be deleted.
@@ -44,7 +42,6 @@ struct Installation: Codable, Equatable {
     var spent: Set<String> = []
 
     init<Event: AnalyticsEvent>(_ type: Event.Type, endpoint: URL, version: String, now: Date) throws {
-        retentionVersion = 1
         self.endpoint = endpoint
         original = now
         self.version = version
@@ -66,12 +63,9 @@ struct Installation: Codable, Equatable {
     }
 
     mutating func enqueue(_ key: String, now: Date) {
-        guard keys.contains(key), pending[key] == nil, !spent.contains(key) else { return }
-        if case .closed = enrollment { return }
-        let anchor = key == participation ? original : now
-        let end = min(expires, anchor.addingTimeInterval(14 * 86400))
-        guard now < end else { return finish(key, accepted: false) }
-        pending[key] = Retry(deliveryDeadline: end)
+        guard enrollment != .closed, keys.contains(key), pending[key] == nil, !spent.contains(key)
+        else { return }
+        pending[key] = Retry(deliveryDeadline: now.addingTimeInterval(14 * 86400))
     }
 
     mutating func close() {
@@ -90,22 +84,15 @@ struct Installation: Codable, Equatable {
     mutating func withdraw(now: Date) {
         prune(now: now)
         // Even an unsent report must not get a fresh delivery window on reactivation.
+        // Unacknowledged participation is still pending, so this also closes the installation.
         for key in pending.keys { finish(key, accepted: false) }
-        switch enrollment {
-        case .reserved, .retryApple, .recovering: close()
-        case .ready where !spent.contains(participation): close()
-        case .fresh, .closed, .ready: break
-        }
         optedInAt = nil
     }
 
     mutating func prune(now: Date) {
-        guard retentionVersion == 1, now < expires else { return close() }
-        for (key, retry) in pending {
-            guard let end = retry.deliveryDeadline, max(now, retry.next) < min(expires, end) else {
-                finish(key, accepted: false)
-                continue
-            }
+        guard now < expires else { return close() }
+        for (key, retry) in pending where max(now, retry.next) >= retry.deliveryDeadline {
+            finish(key, accepted: false)
         }
     }
 

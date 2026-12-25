@@ -5,8 +5,9 @@ Count opt-in, one-time iOS events in your own Cloudflare Worker and D1 database.
 [Set up the Swift package in Xcode](docs/ios.md#connect-your-event-plan) and add [DemoEvent](examples/swift-generated/Sources/Events.swift). Set `workerURL` to your Worker's HTTPS origin as a `Foundation.URL`. Reuse the client.
 
 ```swift
-import AnalyticsClient
+import WorkerAnalytics
 let client = try AnalyticsClient<DemoEvent>(baseURL: workerURL)
+try await client.resume() // On launch and foreground
 try await client.enable() // On explicit opt-in
 try await client.record(.saved(.note)) // After a note is saved
 ```
