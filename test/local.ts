@@ -5,6 +5,7 @@ import {
   handleError,
   planRoutes,
   registerPlans,
+  turnstileVerifier,
 } from "cloudflare-analytics-worker/server";
 import { Hono } from "hono";
 import { createTestHarness } from "wrangler";
@@ -45,7 +46,7 @@ export function local(db: D1Database) {
   const clock = { now: Date.UTC(2099, 0, 1) };
   planRoutes(api, db, {
     apps: [
-      { registry, verifier },
+      { registry, verifier, webVerifier: turnstileVerifier("turnstile") },
       { registry: registerPlans([{ ...plan, app: "other" }]), verifier },
     ],
     clock: () => clock.now,
@@ -67,8 +68,13 @@ export function local(db: D1Database) {
     attestation: "AQID",
     eventIds: ids,
   };
-  function post(action: string, data: unknown, app = "demo") {
-    return api.request(`/v1/apps/${app}/native/events/v2/${action}`, {
+  function post(
+    action: string,
+    data: unknown,
+    app = "demo",
+    client = "native",
+  ) {
+    return api.request(`/v1/apps/${app}/${client}/events/v2/${action}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),

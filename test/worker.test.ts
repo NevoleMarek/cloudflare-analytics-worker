@@ -26,6 +26,29 @@ test("The Worker answers 503 when a setting is missing or both secrets are equal
   assert.equal(await status({ REPORT_TOKEN: settings.SIGNING_KEY }), 503);
 });
 
+test("Only a Turnstile secret opens the web routes and lets both Apple settings stay blank", async () => {
+  for (const [
+    APPLE_TEAM_ID,
+    APPLE_BUNDLE_ID,
+    TURNSTILE_SECRET_KEY,
+    expected,
+  ] of [
+    [settings.APPLE_TEAM_ID, settings.APPLE_BUNDLE_ID, "secret", 204],
+    [settings.APPLE_TEAM_ID, settings.APPLE_BUNDLE_ID, "", 404],
+    ["", "", "secret", 204],
+    ["", "", "", 503],
+    ["", settings.APPLE_BUNDLE_ID, "secret", 503],
+    [settings.APPLE_TEAM_ID, "", "secret", 503],
+  ] as const) {
+    const changes = { APPLE_TEAM_ID, APPLE_BUNDLE_ID, TURNSTILE_SECRET_KEY };
+    const env = { DB: {} as D1Database, ...settings, ...changes };
+    const url = root + "/web/events/v2/enroll";
+    const preflight = new Request(url, { method: "OPTIONS" });
+    const { status } = await worker.fetch(preflight, env);
+    assert.equal(status, expected, JSON.stringify(changes));
+  }
+});
+
 test("The configured Worker requires the report token, forbids caching and rejects a synthetic attestation", async (t) => {
   const { worker, db } = await startWorker(t, settings);
   const denied = await worker.fetch(root + "/report/events/v2");
