@@ -5,12 +5,12 @@ import {
   handleError,
   planRoutes,
   registerPlans,
-  turnstileVerifier,
 } from "cloudflare-analytics-worker/server";
 import { Hono } from "hono";
 import { createTestHarness } from "wrangler";
 import plan from "../examples/plan.json";
 
+export const site = "https://site.example";
 export const hex = () => randomBytes(32).toString("hex");
 
 // Runs src/index.ts in workerd with its own migrated D1 database.
@@ -29,7 +29,8 @@ export async function startWorker(
 }
 
 // Serves the routes in this process, with a test clock and a fake verifier.
-export function local(db: D1Database) {
+// Without a database, a request that reaches it gets HTTP 500.
+export function local(db = {} as D1Database) {
   const api = new Hono();
   api.onError(handleError);
   const registry = registerPlans([
@@ -41,12 +42,14 @@ export function local(db: D1Database) {
     enroll: ({ attestation }: { attestation: string }) =>
       attestation === "AQID" ? "test" : null,
   };
+  const limiter = { limit: async (_: { key: string }) => ({ success: true }) };
+  const web = { origins: [site, "http://localhost:3000"], limiter };
   const token = hex();
   const secret = hex();
   const clock = { now: Date.UTC(2099, 0, 1) };
   planRoutes(api, db, {
     apps: [
-      { registry, verifier, webVerifier: turnstileVerifier("turnstile") },
+      { registry, verifier, web },
       { registry: registerPlans([{ ...plan, app: "other" }]), verifier },
     ],
     clock: () => clock.now,
@@ -68,13 +71,8 @@ export function local(db: D1Database) {
     attestation: "AQID",
     eventIds: ids,
   };
-  function post(
-    action: string,
-    data: unknown,
-    app = "demo",
-    client = "native",
-  ) {
-    return api.request(`/v1/apps/${app}/${client}/events/v2/${action}`, {
+  function post(action: string, data: unknown, app = "demo") {
+    return api.request(`/v1/apps/${app}/native/events/v2/${action}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
@@ -113,5 +111,6 @@ export function local(db: D1Database) {
     registry,
     secret,
     clock,
+    limiter,
   };
 }

@@ -1,121 +1,96 @@
 import assert from "node:assert/strict";
-import test, { type TestContext } from "node:test";
+import test from "node:test";
 import type { D1Database } from "@cloudflare/workers-types";
-import { decodeJwt } from "jose";
-import { weekOf } from "../src/schema";
-import { local, startWorker } from "./local";
+import { local, site, startWorker } from "./local";
 
-const noDatabase = {} as D1Database;
-
-// Runs the real Turnstile verifier. Only Cloudflare's reply is replaced.
-function website(t: TestContext, db: D1Database) {
+function website(db?: D1Database) {
   const demo = local(db);
-  const { eventIds, planVersion, planDigest } = demo.input;
-  const { mock: siteverify } = t.mock.method(globalThis, "fetch", async () =>
-    Response.json({ success: true, cdata: eventIds[0] }),
-  );
-  const post = (action: string, data: unknown) =>
-    demo.post(action, data, "demo", "web");
-  const input = { eventIds, planVersion, planDigest, token: "solved" };
-  const enroll = (changes = {}) => post("enroll", { ...input, ...changes });
-  return { demo, post, enroll, eventIds, siteverify };
-}
-async function firstGrant(response: Response) {
-  const { grants } = (await response.json()) as { grants: { grant: string }[] };
-  return grants[0].grant;
+  const { participationWeek, planVersion, planDigest, eventIds } = demo.input;
+  const cohort = { participationWeek, planVersion, planDigest };
+  const event = { ...cohort, key: "opened", eventId: eventIds[0] };
+  const send = (body: string | null, headers = {}, method = "POST") =>
+    demo.api.request("/v1/apps/demo/web/events/v2", {
+      method,
+      headers: { "Content-Type": "application/json", Origin: site, ...headers },
+      body,
+    });
+  const post = (changes = {}, headers = {}) =>
+    send(JSON.stringify({ ...event, ...changes }), headers);
+  return { ...demo, send, post, eventIds };
 }
 
-test("A web enrollment gets the environment siteverify proves, 401 for a refused token and 500 when the token was not judged", async (t) => {
-  const { enroll, eventIds, siteverify } = website(t, noDatabase);
-  const failure = (...codes: string[]) =>
-    Response.json({ success: false, "error-codes": codes });
-  const success = (cdata?: string, testing?: boolean) =>
-    Response.json({
-      success: true,
-      cdata,
-      metadata: { result_with_testing_key: testing },
-    });
-  for (const [name, reply, expected] of [
-    ["real key", () => success(eventIds[0], false), "production"],
-    ["testing key", () => success(undefined, true), "development"],
-    ["cdata is another event ID", () => success(eventIds[1]), 401],
-    ["invalid token", () => failure("invalid-input-response"), 401],
-    ["used token", () => failure("timeout-or-duplicate"), 401],
-    // The rest does not judge the token.
-    ["real key without cdata", () => success(), 500],
-    ["wrong secret", () => failure("invalid-input-secret"), 500],
-    ["mixed codes", () => failure("bad-request", "timeout-or-duplicate"), 500],
-    ["failure without a code", () => failure(), 500],
-    ["reply is not JSON", () => new Response("<html>"), 500],
-    ["siteverify is unreachable", () => assert.fail("offline"), 500],
+test("A web event is refused before it reaches the database, with 422 only if it can never count", async (t) => {
+  const { send, post, limiter } = website();
+  for (const [name, request, status] of [
+    ["accepted, so it needs the database", () => post(), 500],
+    ["not JSON", () => send("{"), 422],
+    ["extra field", () => post({ platform: "ios" }), 422],
+    ["event outside the plan", () => post({ key: "constructor" }), 422],
+    ["expired week", () => post({ participationWeek: "2097-W52" }), 422],
+    ["future week", () => post({ participationWeek: "2099-W02" }), 404],
+    ["unregistered version", () => post({ planVersion: 3 }), 404],
+    ["other digest", () => post({ planDigest: "0".repeat(64) }), 404],
+    ["over 1 KB", () => post({ key: "x".repeat(1024) }), 413],
+    ["form", () => post({}, { "Content-Type": "text/plain" }), 415],
+  ] as const)
+    assert.equal((await request()).status, status, name);
+
+  t.mock.method(limiter, "limit", async () => ({ success: false }));
+  assert.equal((await send("{")).status, 429);
+  for (const Origin of ["https://other.example", `${site}.example`, "null", ""])
+    assert.equal((await post({}, { Origin })).status, 403, Origin);
+});
+
+test("Web events count once, by the environment of their origin, and stay out of default reports", async (t) => {
+  const { db } = await startWorker(t);
+  const { post, report, eventIds } = website(db);
+  const localhost = { Origin: "http://localhost:3000" };
+  for (const [changes, headers, status] of [
+    [{}, {}, 204],
+    [{}, {}, 204],
+    [{ key: "saved_note" }, {}, 422],
+    [{ key: "saved_note", eventId: eventIds[1] }, localhost, 204],
+  ] as const)
+    assert.equal((await post(changes, headers)).status, status);
+  const rows = async (filter = "") =>
+    (await report("events/v2" + filter)).json();
+  assert.deepEqual(await rows(), { rows: [] });
+  const web = "?platform=web&appVersion=0.0.0&participationWeek=2099-W01";
+  for (const [environment, counts] of [
+    ["production", { opened: 1, saved_note: 0 }],
+    ["development", { opened: 0, saved_note: 1 }],
   ] as const) {
-    siteverify.mockImplementation(async () => reply());
-    const response = await enroll();
-    const actual =
-      response.status === 200
-        ? decodeJwt(await firstGrant(response)).environment
-        : response.status;
-    assert.equal(actual, expected, name);
+    const actual = await rows(`${web}&environment=${environment}`);
+    assert.partialDeepStrictEqual(actual, { rows: [{ counts }] });
   }
 });
 
-test("A web event counts under platform=web in the Worker's own week and stays out of default reports", async (t) => {
-  const { db } = await startWorker(t);
-  const { demo, post, enroll } = website(t, db);
-  const grant = await firstGrant(await enroll());
-  const submitted = await post("submit", { grant });
-  assert.equal(submitted.status, 204);
-  assert.equal(submitted.headers.get("Access-Control-Allow-Origin"), "*");
-  const report = async (filter: string) =>
-    (await demo.report("events/v2" + filter)).json();
-  assert.deepEqual(await report(""), { rows: [] });
-  assert.deepEqual(await report("?platform=web"), {
-    rows: [
-      {
-        app: "demo",
-        environment: "production",
-        participationWeek: "2099-W01",
-        platform: "web",
-        appVersion: "0.0.0",
-        planVersion: 1,
-        counts: { opened: 1, saved_note: 0 },
-      },
-    ],
-  });
-});
-
-test("The days around New Year belong to the ISO week that contains them", () => {
-  for (const [day, week] of [
-    ["2098-12-28", "2098-W52"],
-    ["2098-12-29", "2099-W01"],
-    ["2100-01-03", "2099-W53"],
-    ["2100-01-04", "2100-W01"],
-  ])
-    assert.equal(weekOf(Date.parse(day)), week, day);
-});
-
-test("Web enrollment answers 400 unless it has one ID per plan event", async (t) => {
-  const { enroll, eventIds } = website(t, noDatabase);
-  assert.equal((await enroll({ eventIds: [eventIds[0]] })).status, 400);
+test("The rate limit counts an IPv4 address, an IPv6 /64 network, or all requests without an address together", async (t) => {
+  const { post, limiter } = website();
+  const { mock } = t.mock.method(limiter, "limit");
+  const distinct = async (...addresses: string[]) => {
+    mock.resetCalls();
+    for (const address of addresses)
+      await post({}, address && { "CF-Connecting-IP": address });
+    return new Set(mock.calls.map((call) => call.arguments[0].key)).size;
+  };
+  const network = ["2001:db8::1", "2001:db8::2", "2001:db8:0:0:1::"];
+  assert.equal(await distinct(...network), 1);
+  const others = ["2001:db8:0:1::1", "2001:db8::2:2:3:4:5"];
+  assert.equal(await distinct(network[0], ...others), 3);
+  assert.equal(await distinct("192.0.2.1", "192.0.2.2"), 2);
+  assert.equal(await distinct("", ""), 1);
 });
 
 test("The iOS challenge refuses the web platform", async () => {
-  const { post, input } = local(noDatabase);
+  const { post, input } = local();
   const response = await post("challenge", { ...input, platform: "web" });
   assert.equal(response.status, 400);
 });
 
-test("A browser may send JSON to the web routes from any site", async () => {
-  const { api } = local(noDatabase);
-  const preflight = await api.request("/v1/apps/demo/web/events/v2/enroll", {
-    method: "OPTIONS",
-    headers: {
-      Origin: "https://site.example",
-      "Access-Control-Request-Method": "POST",
-      "Access-Control-Request-Headers": "content-type",
-    },
-  });
-  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "*");
-  const allowed = preflight.headers.get("Access-Control-Allow-Headers");
-  assert.equal(allowed, "content-type");
+test("A listed site may send JSON from a browser", async () => {
+  const asks = { "Access-Control-Request-Headers": "content-type" };
+  const { headers } = await website().send(null, asks, "OPTIONS");
+  assert.equal(headers.get("Access-Control-Allow-Origin"), site);
+  assert.equal(headers.get("Access-Control-Allow-Headers"), "content-type");
 });

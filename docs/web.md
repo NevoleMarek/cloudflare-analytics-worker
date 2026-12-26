@@ -20,7 +20,6 @@ import { demoPlan } from "./events";
 
 export const analytics = new AnalyticsClient(demoPlan, {
   url: "https://analytics.example.com", // Your Worker's origin
-  sitekey: "0x4AAA...", // Your Turnstile widget's sitekey
 });
 
 analytics.enable(); // On explicit opt-in
@@ -32,21 +31,21 @@ analytics.enabled; // The saved choice, for your settings page
 - Methods save to `localStorage` before they return and send afterwards. If sending fails, the next event or page load tries again.
 - `enable()` and `disable()` throw if the browser cannot save the choice. Tell the visitor. `record()` never throws.
 - Rendering on a server is safe, but call `enable()` and `disable()` only in the browser.
-- For local development, use Turnstile's [test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/): the sitekey `1x00000000000000000000BB` here and the secret `1x0000000000000000000000000000000AA` as `TURNSTILE_SECRET_KEY`. Read the counts with [`platform=web&environment=development`](reference.md).
+- For local development, add `http://localhost:3000`, or your own port, to `WEB_ORIGINS` in the Worker's `.dev.vars`. Events from `http://` sites count as development: read them with [`platform=web&environment=development`](reference.md#read-reports).
 - Failures appear in the browser's network tab and as debug messages in its console.
 
 ## Before going live
 
-1. [Create an invisible Turnstile widget and set its secret](deploy.md#accept-web-events). Deploy the Worker and plan before the site. Without them, events wait in the browser.
-2. Link [Cloudflare's Turnstile privacy addendum](https://www.cloudflare.com/turnstile-privacy-policy/) from your privacy policy. Name the local storage, the counted events and the Turnstile check in your opt-in text. See [Privacy](privacy.md).
-3. If your site has a content security policy, allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`, and your Worker in `connect-src`.
-4. If your site uses Turnstile itself, load its script with [`render=explicit`](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/#explicit-rendering). Otherwise your own widgets may not appear.
-5. Opt in once on the live site and check that enrollment returns HTTP 200. HTTP 500 means a wrong secret, or a token without the `cdata` that ties it to its events.
+1. [Set `WEB_ORIGINS`](deploy.md#accept-web-events) and deploy the Worker with your plan. Until then, events wait in the browser.
+2. Name the local storage and the counted events in your opt-in text. See [Privacy](privacy.md#websites).
+3. If your site has a content security policy, allow your Worker in `connect-src`.
+4. Opt in once on the live site and check that the request returns HTTP 204. A CORS error means that `WEB_ORIGINS` lacks the site's exact origin or the Worker is misconfigured, HTTP 404 that the plan is not registered.
 
 ## Limits
 
-- **Weaker than iOS counts.** Turnstile filters out simple bots. It proves neither a unique visitor nor that the event happened. Compare web counts only with web counts.
+- **Counts can be faked.** Any script can send an allowed `Origin` header. The rate limit only slows it down, and made-up events can [use up the database that iOS shares](deploy.md#limit-abuse-and-cost). Web counts prove neither a unique visitor nor that the event happened. Compare them only with other web counts.
 - **Repeat counts.** A visitor who opts out and in again, clears storage or uses another browser counts again. Safari deletes this storage after [seven days of use without a click or key press on your site](https://webkit.org/tracking-prevention/).
-- **Missing counts.** Visitors who fail the invisible challenge or block Cloudflare's script are not counted. Enrollment stops 14 days after opt-in. Events added in a later plan are not recorded for visitors who already enrolled.
-- **Expiry.** Events can be sent until one year after the enrollment week.
-- **Browsers.** Chrome 103, Firefox 100 and Safari 16 or later, over HTTPS or on localhost. Older browsers deliver no events.
+- **Missing counts.** Events added in a later plan are not recorded for visitors who already opted in. Visitors who block requests to your Worker are not counted.
+- **Delays.** People behind one IP address share the rate limit. Reaching it delays their events until a later event or page load, but loses none.
+- **Expiry.** Events can be sent until one year after the week of the opt-in. If the visitor's clock was more than a year behind, they are lost.
+- **Browsers.** Chrome 103, Firefox 100 and Safari 16 or later, over HTTPS or on localhost. Older browsers deliver no events, and `enable()` throws on other `http://` sites.

@@ -40,10 +40,11 @@ export const enrollment = z.strictObject({
   attestation: z.base64().min(4).max(24_576),
   eventIds,
 });
-export const webEnrollment = z.strictObject({
+export const webSubmission = z.strictObject({
+  participationWeek: cohort.participationWeek,
   planVersion,
   planDigest: digest,
-  eventIds,
-  token,
+  key: z.string(),
+  eventId,
 });
 export const submission = z.strictObject({ grant: token });
