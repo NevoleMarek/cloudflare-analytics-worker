@@ -23,7 +23,7 @@ The `WEB_LIMITER` binding allows about 100 requests per minute from one IP addre
 
 Web and iOS events share one database. On the Free plan, one address sending made-up events for a few hours can use up D1's [100,000 written rows per day](https://developers.cloudflare.com/d1/platform/pricing/), because each new event writes about four. All counting and reports, including iOS, then stop until 00:00 UTC.
 
-For a limit outside the Worker, put it on a custom domain and add a [WAF rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/). The Free plan includes one rule, which counts requests per IP address over 10 seconds.
+For a limit outside the Worker, move it to a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) and add a [WAF rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/). The Free plan includes one rule, which counts requests per IP address over 10 seconds. The rule does not cover the `workers.dev` address. In [wrangler.json](../wrangler.json), set [`workers_dev`](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) to `true` while any app or site uses that address, because adding a route there otherwise turns it off. Once nothing uses that address, set it to `false`.
 
 ## Try a local checkout instead
 
